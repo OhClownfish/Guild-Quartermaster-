@@ -1,13 +1,22 @@
 import game from "./game-data.json";
 const norm=s=>String(s??"").trim().toLowerCase();
 const findItem=s=>game.items.find(x=>norm(x.name)===norm(s));
-const suggest=(arr,q)=>arr.filter(x=>norm(x.name).includes(norm(q))).slice(0,25).map(x=>({name:x.name.slice(0,100),value:x.name.slice(0,100)}));
+const suggest=(arr,q)=>{
+ const query=norm(q), seen=new Set(), results=[];
+ for(const item of arr){
+  const name=String(item.name??"").trim();
+  if(!name||name.length>100||seen.has(name)||!norm(name).includes(query))continue;
+  seen.add(name);
+  results.push({name,value:name});
+ }
+ return results.sort((a,b)=>Number(norm(b.name).startsWith(query))-Number(norm(a.name).startsWith(query))||a.name.localeCompare(b.name)).slice(0,25);
+};
 const choices=xs=>Response.json({type:8,data:{choices:xs}});
 const fmt=n=>Math.round(n).toLocaleString("en-US");
 const reply=content=>Response.json({type:4,data:{content,flags:64,allowed_mentions:{parse:[]}}});
 const hex=s=>Uint8Array.from(s.match(/../g)||[],x=>parseInt(x,16));
 export default {async fetch(req,env){
- if(req.method==="GET")return Response.json({service:"Guild Quartermaster",ready:!!env.DISCORD_PUBLIC_KEY,items:game.items.length,skills:game.skills.length,version:"interaction-diagnostics-3"});
+ if(req.method==="GET")return Response.json({service:"Guild Quartermaster",ready:!!env.DISCORD_PUBLIC_KEY,items:game.items.length,skills:game.skills.length,version:"autocomplete-diagnostics-4"});
  if(req.method!=="POST")return new Response("Method not allowed",{status:405});
  const raw=await req.text(), sig=req.headers.get("X-Signature-Ed25519")||"", ts=req.headers.get("X-Signature-Timestamp")||"";
  console.log("Discord POST received",JSON.stringify({hasSignature:!!sig,hasTimestamp:!!ts,bodyLength:raw.length}));
@@ -26,10 +35,12 @@ export default {async fetch(req,env){
  if(i.type===1)return Response.json({type:1});
  if(i.type===4){
  const guild=i.guild_id??i.guild?.id;
- if(guild!=="1579171895067152406")return choices([]);
+ if(guild!=="1579171895067152406"){console.warn("Autocomplete guild mismatch");return choices([]);}
  try{
  const f=(i.data?.options||[]).find(x=>x.focused);
- return choices(suggest(game.items,f?.value??""));
+ const result=suggest(game.items,f?.value??"");
+ console.log("Autocomplete response",JSON.stringify({command:i.data?.name,focused:f?.name,count:result.length}));
+ return choices(result);
  }catch(err){console.error("Autocomplete failed",String(err));return choices([]);}
  }
  if((i.guild_id??i.guild?.id)!=="1579171895067152406")return reply("This tool is only available in the configured guild.");
