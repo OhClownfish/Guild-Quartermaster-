@@ -7,15 +7,17 @@ const fmt=n=>Math.round(n).toLocaleString("en-US");
 const reply=content=>Response.json({type:4,data:{content,flags:64,allowed_mentions:{parse:[]}}});
 const hex=s=>Uint8Array.from(s.match(/../g)||[],x=>parseInt(x,16));
 export default {async fetch(req,env){
- if(req.method==="GET")return Response.json({service:"Guild Quartermaster",ready:!!env.DISCORD_PUBLIC_KEY,items:game.items.length,skills:game.skills.length,version:"autocomplete-fix-1"});
+ if(req.method==="GET")return Response.json({service:"Guild Quartermaster",ready:!!env.DISCORD_PUBLIC_KEY,items:game.items.length,skills:game.skills.length,version:"interaction-diagnostics-2"});
  if(req.method!=="POST")return new Response("Method not allowed",{status:405});
  const raw=await req.text(), sig=req.headers.get("X-Signature-Ed25519")||"", ts=req.headers.get("X-Signature-Timestamp")||"";
+ console.log("Discord POST received",JSON.stringify({hasSignature:!!sig,hasTimestamp:!!ts,bodyLength:raw.length}));
  try{
  if(!/^[a-f0-9]{128}$/i.test(sig)||!/^[a-f0-9]{64}$/i.test(env.DISCORD_PUBLIC_KEY||"")||!/^\d+$/.test(ts)||Math.abs(Date.now()/1000-Number(ts))>300)throw Error();
  const key=await crypto.subtle.importKey("raw",hex(env.DISCORD_PUBLIC_KEY),{name:"Ed25519"},false,["verify"]);
  if(!await crypto.subtle.verify("Ed25519",key,hex(sig),new TextEncoder().encode(ts+raw)))throw Error();
- }catch{return new Response("Invalid signature",{status:401});}
+ }catch(err){console.warn("Discord signature rejected",String(err));return new Response("Invalid signature",{status:401});}
  let i;try{i=JSON.parse(raw)}catch{return new Response("Invalid JSON",{status:400});}
+ console.log("Discord verified interaction",JSON.stringify({type:i.type,command:i.data?.name,guild:i.guild_id??i.guild?.id}));
  if(i.type===1)return Response.json({type:1});
  if(i.type===4){
  const guild=i.guild_id??i.guild?.id;
