@@ -7,7 +7,7 @@ const fmt=n=>Math.round(n).toLocaleString("en-US");
 const reply=content=>Response.json({type:4,data:{content,flags:64,allowed_mentions:{parse:[]}}});
 const hex=s=>Uint8Array.from(s.match(/../g)||[],x=>parseInt(x,16));
 export default {async fetch(req,env){
- if(req.method==="GET")return Response.json({service:"Guild Quartermaster",ready:!!env.DISCORD_PUBLIC_KEY});
+ if(req.method==="GET")return Response.json({service:"Guild Quartermaster",ready:!!env.DISCORD_PUBLIC_KEY,items:game.items.length,skills:game.skills.length,version:"autocomplete-fix-1"});
  if(req.method!=="POST")return new Response("Method not allowed",{status:405});
  const raw=await req.text(), sig=req.headers.get("X-Signature-Ed25519")||"", ts=req.headers.get("X-Signature-Timestamp")||"";
  try{
@@ -17,8 +17,15 @@ export default {async fetch(req,env){
  }catch{return new Response("Invalid signature",{status:401});}
  let i;try{i=JSON.parse(raw)}catch{return new Response("Invalid JSON",{status:400});}
  if(i.type===1)return Response.json({type:1});
- if(i.guild_id!=="1579171895067152406")return reply("This tool is only available in the configured guild.");
- if(i.type===4){const f=(i.data.options||[]).find(x=>x.focused);return choices(suggest(game.items,f?.value??""));}
+ if(i.type===4){
+ const guild=i.guild_id??i.guild?.id;
+ if(guild!=="1579171895067152406")return choices([]);
+ try{
+ const f=(i.data?.options||[]).find(x=>x.focused);
+ return choices(suggest(game.items,f?.value??""));
+ }catch(err){console.error("Autocomplete failed",String(err));return choices([]);}
+ }
+ if((i.guild_id??i.guild?.id)!=="1579171895067152406")return reply("This tool is only available in the configured guild.");
  if(i.type!==2)return reply("Use /market, /craft, /hero or /gems.");
  const o=Object.fromEntries((i.data.options||[]).map(x=>[x.name,x.value]));
  const fee=(o.fee??0)/100;
