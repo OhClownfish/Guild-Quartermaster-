@@ -12,7 +12,23 @@ dict(name="craft",description="Calculate crafting profitability per slot",option
 dict(name="hero",description="Get a general hero role checklist",options=[opt("hero_class","Hero class"),opt("role","Hero role",choices=[dict(name=x.title(),value=x) for x in ["fighter","rogue","spellcaster"]]),opt("skills","Current skills",3,False)]),
 dict(name="gems",description="Compare a gold sale with a gem sale",options=[num("gold","Gold sale price",1),num("gems","Gem sale price",1),fee(),fee("gem_fee")])]
 commands += [dict(name="skill",description="Look up official skill effects",options=[opt("name","Exact skill name")]),dict(name="craft-top",description="Rank items by gross base value per minute",options=[opt("tier","Item tier",4,min_value=1,max_value=30)])]
+import time
+url=f"https://discord.com/api/v10/applications/{APP}/guilds/{GUILD}/commands"
+headers={"Authorization":"Bot "+os.environ["DISCORD_TOKEN"]}
+def request(method, **kwargs):
+    for attempt in range(8):
+        r=requests.request(method,url,headers=headers,timeout=30,**kwargs)
+        if r.status_code==429:
+            delay=float(r.json().get("retry_after",r.headers.get("Retry-After",2)))
+            if delay>90: raise RuntimeError("Discord rate limit exceeds 90 seconds; retry later")
+            print(f"Rate limited; retrying in {delay:.2f}s",flush=True)
+            time.sleep(max(delay,0.5)+0.25)
+            continue
+        if not r.ok: print(r.text[:2000],flush=True)
+        r.raise_for_status()
+        return r.json()
+    raise RuntimeError("Discord rate limit persisted")
 for cmd in commands:
-    r=requests.post(f"https://discord.com/api/v10/applications/{APP}/guilds/{GUILD}/commands",headers={"Authorization":"Bot "+os.environ["DISCORD_TOKEN"]},json=cmd,timeout=30)
-    r.raise_for_status()
-    print("Registered",cmd["name"])
+    request("POST",json=cmd)
+    print("Registered",cmd["name"],flush=True)
+    time.sleep(1)
