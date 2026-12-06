@@ -80,9 +80,46 @@ function marketFlow(i){
  }
  return null;
 }
+// Guided searches for dashboard forms, using stable names rather than array indexes.
+const guidedFields={market:"item",craft:"item",hero:"hero_class",skill:"name"};
+const guidedSources={market:()=>game.items,craft:()=>game.items,hero:()=>classChoices,skill:()=>game.skills};
+function guidedSearchModal(action){
+ return Response.json({type:9,data:{custom_id:"guide:search:"+action,title:"Search "+(action==="hero"?"hero class":action==="skill"?"skill":"item"),components:[{type:1,components:[{type:4,custom_id:"query",label:"Type part of the name",style:1,required:true,min_length:1,max_length:100}]}]}});
+}
+function guidedResults(action,query){
+ const hits=suggest(guidedSources[action](),query);
+ if(!hits.length)return reply("No matches. Open the dashboard and try another search.");
+ return privateMenu("**Choose a match** — up to 25 results.",[menuRow("guide:pick:"+action,"Select a result",hits.map(x=>({label:x.name,value:x.value})))]);
+}
+function selectedModal(action,value){
+ const f=forms[action],field=guidedFields[action];
+ return Response.json({type:9,data:{custom_id:"merchant:submit:"+action,title:f.title,components:f.fields.map(([id,label,placeholder,required])=>({type:1,components:[{type:4,custom_id:id,label,style:1,required,max_length:id==="skills"?300:100,...(id===field?{value}:placeholder?{placeholder}:{})}]}))}});
+}
+function guidedFlow(i){
+ const id=i.data?.custom_id??"";
+ if(i.type===3&&id.startsWith("merchant:open:")){
+ const action=id.slice(14);
+ if(Object.hasOwn(guidedFields,action))return guidedSearchModal(action);
+ }
+ if(i.type===5&&id.startsWith("guide:search:")){
+ const action=id.slice(13);
+ if(!Object.hasOwn(guidedFields,action))return reply("Unknown search.");
+ return guidedResults(action,i.data.components?.[0]?.components?.[0]?.value??"");
+ }
+ if(i.type===3&&id.startsWith("guide:pick:")){
+ const action=id.slice(11),value=i.data.values?.[0];
+ if(!Object.hasOwn(guidedFields,action)||!guidedSources[action]().some(x=>x.name===value))return reply("Invalid selection. Please search again.");
+ if(action==="skill"){
+ const matches=game.skills.filter(x=>norm(x.name)===norm(value));
+ return reply(("**"+value+"**\n"+matches.slice(0,6).map(x=>"Tier "+x.tier+" • "+x.rarity+": "+x.effect+"\nClasses: "+x.classes).join("\n\n")).slice(0,1900));
+ }
+ return selectedModal(action,value);
+ }
+ return null;
+}
 const hex=s=>Uint8Array.from(s.match(/../g)||[],x=>parseInt(x,16));
 export default {async fetch(req,env,ctx){
- if(req.method==="GET")return Response.json({service:"Guild Quartermaster",ready:!!env.DISCORD_PUBLIC_KEY,items:game.items.length,skills:game.skills.length,version:"hero-advisor-4",marketDatabase:!!env.MARKET_DB});
+ if(req.method==="GET")return Response.json({service:"Guild Quartermaster",ready:!!env.DISCORD_PUBLIC_KEY,items:game.items.length,skills:game.skills.length,version:"dashboard-search-5",marketDatabase:!!env.MARKET_DB});
  if(req.method!=="POST")return new Response("Method not allowed",{status:405});
  const raw=await req.text(), sig=req.headers.get("X-Signature-Ed25519")||"", ts=req.headers.get("X-Signature-Timestamp")||"";
  console.log("Discord POST received",JSON.stringify({hasSignature:!!sig,hasTimestamp:!!ts,bodyLength:raw.length}));
@@ -110,6 +147,7 @@ export default {async fetch(req,env,ctx){
  }catch(err){console.error("Autocomplete failed",String(err));return choices([]);}
  }
  if((i.guild_id??i.guild?.id)!=="1579171895067152406")return reply("This tool is only available in the configured guild.");
+ const guided=guidedFlow(i);if(guided)return guided;
  if(i.type===3){
  const id=i.data?.custom_id??"";
  const flow=marketFlow(i);if(flow)return flow;
