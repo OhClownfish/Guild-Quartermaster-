@@ -1,0 +1,19 @@
+name: Import Shop Titans Data
+on:
+  workflow_dispatch:
+permissions:
+  contents: read
+jobs:
+  import:
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-python@v5
+        with:
+          python-version: '3.12'
+      - run: pip install requests openpyxl
+      - run: python import_game_data.py
+      - uses: actions/upload-artifact@v4
+        with:
+          name: official-game-data
+          path: data/official.json
