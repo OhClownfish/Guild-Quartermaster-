@@ -8,5 +8,12 @@
   },
   "vars": {
     "DISCORD_PUBLIC_KEY": "889d81e8950616296b534947d20fa6c3a2801aa0a396e520b3e3f2f576f4301e"
-  }
+  },
+  "d1_databases": [
+    {
+      "binding": "MARKET_DB",
+      "database_name": "quartermaster-market",
+      "database_id": "0451c082-bf40-4adb-b924-785185f36716"
+    }
+  ]
 }
