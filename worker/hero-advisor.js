@@ -51,3 +51,5 @@ export function analyzeHero(game,o){
  lines.push("","Role-fit heuristic based on official effect text, not an official ranking. Gear, caps, innate skills, quest and skill upgrade potential are not simulated.");
  return lines.join("\n").slice(0,1900);
 }
+
+export function eligibleSkills(game,name){const c=classes.find(x=>norm(x.name)===norm(name));return c?game.skills.filter(s=>eligible(s,c)):[];}

@@ -1,5 +1,5 @@
 import game from "./game-data.json";
-import {analyzeHero,classChoices} from "./hero-advisor.js";
+import {analyzeHero,classChoices,eligibleSkills} from "./hero-advisor.js";
 import {marketCommunity} from "./market-community.js";
 const norm=s=>String(s??"").trim().toLowerCase();
 const findItem=s=>game.items.find(x=>norm(x.name)===norm(s));
@@ -117,9 +117,87 @@ function guidedFlow(i){
  }
  return null;
 }
+
+// Stateless private build wizard. Skill indices are scoped to a data fingerprint;
+// reject stale selections when the weekly data import changes skill ordering.
+const skillVersion=(()=>{let n=2166136261;for(const s of game.skills){for(const c of s.name+"|"+s.tier+"|"+s.classes)n=Math.imul(n^c.charCodeAt(0),16777619);}return (n>>>0).toString(36);})();
+const goals=["tank","damage","evasion"];
+const buttonRow=components=>({type:1,components});
+const btn=(label,id,style=2)=>({type:2,label,custom_id:id,style});
+const stateId=(c,g,ids)=>[skillVersion,c,g,ids.join(".")||"-"].join(":");
+function decodeBuild(s){
+ const [v,c,g,raw]=s.split(":");
+ if(v!==skillVersion||!classChoices[Number(c)]||!goals.includes(g)||!/^(-|\d+(\.\d+){0,3})$/.test(raw))return null;
+ const ids=raw==="-"?[]:raw.split(".").map(Number),name=classChoices[Number(c)].name;
+ const allowed=new Set(eligibleSkills(game,name));
+ if(new Set(ids).size!==ids.length||ids.some(ix=>!allowed.has(game.skills[ix])))return null;
+ return {c:Number(c),g,ids,name};
+}
+function buildPanel(b){
+ const state=stateId(b.c,b.g,b.ids);
+ return privateMenu("**"+b.name+" — "+b.g+" build**\n"+(b.ids.length?b.ids.map((ix,j)=>(j+1)+". "+game.skills[ix].name).join("\n"):"No skills selected.")+"\n"+b.ids.length+"/4 skills selected.",[buttonRow([...(b.ids.length<4?[btn("Add skill","hb:add:"+state,1)]:[]),...(b.ids.length?[btn("Undo last","hb:undo:"+state)]:[]),btn("Analyze build","hb:done:"+state,1)])]);
+}
+function buildFlow(i){
+ const id=i.data?.custom_id??"",value=i.data?.values?.[0];
+ if(i.type===3&&id==="merchant:open:craft-top"){
+ const tiers=[...new Set(game.items.map(x=>x.tier))].sort((a,b)=>a-b).slice(0,25);
+ return privateMenu("**Crafting rankings** — choose a tier.",[menuRow("ct:tier","Select tier",tiers.map(t=>({label:"Tier "+t,value:String(t)})))]);
+ }
+ if(i.type===3&&id==="ct:tier"){
+ const tier=Number(value),types=[...new Set(game.items.filter(x=>x.tier===tier).map(x=>x.type))].sort();
+ if(!types.length)return reply("No items in that tier.");
+ return craftingTypes(tier,0);
+ }
+ if(i.type===3&&id.startsWith("ct:page:")){
+ const [, ,t,p]=id.split(":");return craftingTypes(Number(t),Number(p));
+ }
+ if(i.type===3&&id.startsWith("ct:type:")){
+ const tier=Number(id.split(":")[2]),type=value;
+ const items=game.items.filter(x=>x.tier===tier&&(type==="__all__"||x.type===type)).sort((a,b)=>b.value/b.seconds-a.value/a.seconds).slice(0,10);
+ if(!items.length)return reply("No matching items.");
+ return reply("**Tier "+tier+" — "+(type==="__all__"?"All types":type)+"**\n"+items.map((x,j)=>(j+1)+". "+x.name+" — "+fmt(x.value/x.seconds*60)+" G/min").join("\n")+"\nGross base value before costs, upgrades and market prices.");
+ }
+ if(i.type===3&&id==="guide:pick:hero"){
+ const c=classChoices.findIndex(x=>x.name===value);
+ if(c<0)return reply("Invalid class.");
+ return privateMenu("**"+value+"** — choose build goal.",[menuRow("hb:goal:"+c,"Select goal",goals.map(g=>({label:g[0].toUpperCase()+g.slice(1),value:g})))]);
+ }
+ if(i.type===3&&id.startsWith("hb:goal:")){
+ const c=Number(id.split(":")[2]);
+ if(!classChoices[c]||!goals.includes(value))return reply("Invalid selection.");
+ return buildPanel({c,g:value,ids:[],name:classChoices[c].name});
+ }
+ if(!id.startsWith("hb:"))return null;
+ const action=id.split(":")[1],state=id.split(":").slice(2).join(":"),b=decodeBuild(state);
+ if(!b)return reply("This build selection expired. Start a new build.");
+ if(i.type===3&&action==="add"&&b.ids.length<4)return Response.json({type:9,data:{custom_id:"hb:search:"+state,title:"Search eligible skills",components:[{type:1,components:[{type:4,custom_id:"query",label:"Part of skill name",style:1,required:true,min_length:1,max_length:100}]}]}});
+ if(i.type===5&&action==="search"){
+ const query=i.data.components?.[0]?.components?.[0]?.value??"";
+ const pool=eligibleSkills(game,b.name).filter(s=>!b.ids.includes(game.skills.indexOf(s)));
+ const hits=suggest(pool,query);
+ if(!hits.length)return privateMenu("No eligible matches. Try another search.",[buttonRow([btn("Search again","hb:add:"+state,1),btn("Back","hb:back:"+state)])]);
+ return privateMenu("**Select an eligible skill**",[menuRow("hb:pick:"+state,"Choose skill",hits.map(x=>{const s=pool.find(s=>s.name===x.name);return {label:s.name,value:String(game.skills.indexOf(s)),description:("T"+s.tier+" · "+s.rarity+" · "+s.effect).slice(0,100)};})),buttonRow([btn("Back","hb:back:"+state)])]);
+ }
+ if(i.type===3&&action==="pick"){
+ const ix=Number(value),s=game.skills[ix];
+ if(b.ids.length>=4||b.ids.includes(ix)||!eligibleSkills(game,b.name).includes(s))return reply("Invalid skill.");
+ return buildPanel({...b,ids:[...b.ids,ix]});
+ }
+ if(i.type===3&&action==="undo")return buildPanel({...b,ids:b.ids.slice(0,-1)});
+ if(i.type===3&&action==="back")return buildPanel(b);
+ if(i.type===3&&action==="done")return reply(analyzeHero(game,{hero_class:b.name,goal:b.g,skills:b.ids.map(ix=>game.skills[ix].name).join(",")}));
+ return reply("Unknown build action.");
+}
+function craftingTypes(tier,page){
+ const types=[...new Set(game.items.filter(x=>x.tier===tier).map(x=>x.type))].sort();
+ if(!types.length||!Number.isInteger(page)||page<0||page*24>=types.length)return reply("Invalid filter.");
+ const rows=[menuRow("ct:type:"+tier,"Select item type",[{label:"All types",value:"__all__"},...types.slice(page*24,page*24+24).map(t=>({label:t.slice(0,100),value:t}))])];
+ const buttons=[];if(page>0)buttons.push(btn("Previous","ct:page:"+tier+":"+(page-1)));if((page+1)*24<types.length)buttons.push(btn("Next","ct:page:"+tier+":"+(page+1)));if(buttons.length)rows.push(buttonRow(buttons));
+ return privateMenu("**Tier "+tier+"** — choose item type.",rows);
+}
 const hex=s=>Uint8Array.from(s.match(/../g)||[],x=>parseInt(x,16));
 export default {async fetch(req,env,ctx){
- if(req.method==="GET")return Response.json({service:"Guild Quartermaster",ready:!!env.DISCORD_PUBLIC_KEY,items:game.items.length,skills:game.skills.length,version:"dashboard-search-5",marketDatabase:!!env.MARKET_DB});
+ if(req.method==="GET")return Response.json({service:"Guild Quartermaster",ready:!!env.DISCORD_PUBLIC_KEY,items:game.items.length,skills:game.skills.length,version:"dashboard-builder-6",marketDatabase:!!env.MARKET_DB});
  if(req.method!=="POST")return new Response("Method not allowed",{status:405});
  const raw=await req.text(), sig=req.headers.get("X-Signature-Ed25519")||"", ts=req.headers.get("X-Signature-Timestamp")||"";
  console.log("Discord POST received",JSON.stringify({hasSignature:!!sig,hasTimestamp:!!ts,bodyLength:raw.length}));
@@ -147,6 +225,7 @@ export default {async fetch(req,env,ctx){
  }catch(err){console.error("Autocomplete failed",String(err));return choices([]);}
  }
  if((i.guild_id??i.guild?.id)!=="1579171895067152406")return reply("This tool is only available in the configured guild.");
+ const build=buildFlow(i);if(build)return build;
  const guided=guidedFlow(i);if(guided)return guided;
  if(i.type===3){
  const id=i.data?.custom_id??"";
