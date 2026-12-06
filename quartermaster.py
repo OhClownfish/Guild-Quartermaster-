@@ -90,7 +90,7 @@ def main():
         matches=[c for c in channels if c["name"]==name and c["type"] in (0,5)]
         if len(matches)!=1: raise RuntimeError("Expected exactly one channel: "+name)
         return matches[0]["id"]
-    event_channel=channel("guild-events"); news_channel=channel("general")
+    event_channel=channel("guild-events"); news_channel=channel("announcements")
     state=json.loads(STATE.read_text()) if STATE.exists() else {"sent":[],"news_initialized":False}
     sent=set(state["sent"])
     def post(cid,key,title,description,url,color):
