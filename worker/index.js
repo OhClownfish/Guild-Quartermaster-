@@ -1,3 +1,8 @@
+import game from "./game-data.json";
+const norm=s=>String(s??"").trim().toLowerCase();
+const findItem=s=>game.items.find(x=>norm(x.name)===norm(s));
+const suggest=(arr,q)=>arr.filter(x=>norm(x.name).includes(norm(q))).slice(0,25).map(x=>({name:x.name.slice(0,100),value:x.name.slice(0,100)}));
+const choices=xs=>Response.json({type:8,data:{choices:xs}});
 const fmt=n=>Math.round(n).toLocaleString("en-US");
 const reply=content=>Response.json({type:4,data:{content,flags:64,allowed_mentions:{parse:[]}}});
 const hex=s=>Uint8Array.from(s.match(/../g)||[],x=>parseInt(x,16));
@@ -13,20 +18,35 @@ export default {async fetch(req,env){
  let i;try{i=JSON.parse(raw)}catch{return new Response("Invalid JSON",{status:400});}
  if(i.type===1)return Response.json({type:1});
  if(i.guild_id!=="1579171895067152406")return reply("This tool is only available in the configured guild.");
+ if(i.type===4){const f=(i.data.options||[]).find(x=>x.focused);return choices(suggest(game.items,f?.value??""));}
  if(i.type!==2)return reply("Use /market, /craft, /hero or /gems.");
  const o=Object.fromEntries((i.data.options||[]).map(x=>[x.name,x.value]));
  const fee=(o.fee??0)/100;
  if(i.data.name==="market"){
+ const item=findItem(o.item), base=o.base??item?.value;
+ if(!base)return reply("Item not found. Select an official item or enter a base value.");
  const net=o.price*(1-fee), qty=o.quantity??1;
- return reply("**Market Advisor — "+o.item+"**\nListing: "+fmt(o.price)+" G each\nNet per item: "+fmt(net)+" G\nNet total: "+fmt(net*qty)+" G\nListing / base: "+(o.price/o.base).toFixed(2)+"×\n"+(net>o.base?"Net exceeds base value.":"Net is at or below base value.")+"\nManual inputs; no live market data. Base value is not a guaranteed alternative sale price.");
+ return reply("**Market Advisor — "+o.item+"**\nListing: "+fmt(o.price)+" G each\nNet per item: "+fmt(net)+" G\nNet total: "+fmt(net*qty)+" G\nListing / base: "+(o.price/base).toFixed(2)+"×\n"+(net>base?"Net exceeds base value.":"Net is at or below base value.")+"\nOfficial normal-quality base value unless overridden; listing price is user supplied. No live market data. Base value is not a guaranteed alternative sale price.");
  }
  if(i.data.name==="craft"){
- const profit=o.price*(1-fee)-o.cost, per=profit/o.minutes;
- return reply("**Crafting Optimizer — "+o.item+"**\nNet profit per craft: "+fmt(profit)+" G\nProfit per minute per slot: "+fmt(per)+" G\nProfit per hour per slot: "+fmt(per*60)+" G\n"+(o.resource? "Profit per selected resource unit: "+fmt(profit/o.resource)+" G\n":"")+"Uses your own sale price, opportunity cost and actual crafting duration.");
+ const item=findItem(o.item), minutes=o.minutes??(item?.seconds/60), price=o.price??item?.value;
+ if(!minutes||!price)return reply("Item not found. Select an official item or enter price and minutes.");
+ const cost=o.cost??0;
+ const profit=price*(1-fee)-cost, per=profit/minutes;
+ return reply("**Crafting Optimizer — "+o.item+"**\nNet profit per craft: "+fmt(profit)+" G\nProfit per minute per slot: "+fmt(per)+" G\nProfit per hour per slot: "+fmt(per*60)+" G\n"+(o.resource? "Profit per selected resource unit: "+fmt(profit/o.resource)+" G\n":"")+"Defaults to official base value and base crafting duration; supply actual costs and duration for personalized results.");
  }
  if(i.data.name==="gems"){
  const gold=o.gold*(1-fee), gems=o.gems*(1-(o.gem_fee??0)/100);
  return reply("**Gem Calculator**\nNet gold: "+fmt(gold)+" G\nNet gems: "+gems.toFixed(2)+"\nBreak-even gold per gem: "+fmt(gold/gems)+" G\nChoose gems if your personal value per gem exceeds this ratio; otherwise choose gold. Fees are user inputs; actual game rounding may differ.");
+ }
+ if(i.data.name==="skill"){
+ const matches=game.skills.filter(x=>norm(x.name)===norm(o.name));
+ if(!matches.length)return reply("Skill not found. Try the exact official name.");
+ return reply(("**"+matches[0].name+"**\n"+matches.slice(0,6).map(x=>"Tier "+x.tier+" • "+x.rarity+": "+x.effect+"\nClasses: "+x.classes).join("\n\n")).slice(0,1900));
+ }
+ if(i.data.name==="craft-top"){
+ const items=game.items.filter(x=>x.tier===o.tier).sort((a,b)=>b.value/b.seconds-a.value/a.seconds).slice(0,10);
+ return reply("**Tier "+o.tier+" — base gold/minute**\n"+items.map((x,j)=>(j+1)+". "+x.name+" — "+fmt(x.value/x.seconds*60)+" G/min").join("\n")+"\nGross base value, before costs, upgrades and market prices.");
  }
  if(i.data.name==="hero"){
  const advice={fighter:"Prioritize survivability: HP, defense, evasion where relevant; then damage and team synergy.",rogue:"Prioritize role-appropriate damage, critical stats and survivability. Check class-specific caps and innate skills.",spellcaster:"Prioritize attack and compatible damage skills while ensuring enough survivability."};
