@@ -1,4 +1,5 @@
 import game from "./game-data.json";
+import {analyzeHero,classChoices} from "./hero-advisor.js";
 import {marketCommunity} from "./market-community.js";
 const norm=s=>String(s??"").trim().toLowerCase();
 const findItem=s=>game.items.find(x=>norm(x.name)===norm(s));
@@ -21,7 +22,7 @@ const forms={
  market:{title:"Market Advisor",fields:[["item","Exact item name","Luxurious Aegis",true],["price","Listing price (gold)","10000000",true],["quantity","Quantity","1",false],["fee","Fee percentage (0 if none)","0",false]]},
  craft:{title:"Crafting Optimizer",fields:[["item","Exact item name","Squire Sword",true],["cost","Material opportunity cost (gold)","0",true],["price","Sale price override (gold)","",false],["minutes","Actual minutes override","",false],["fee","Fee percentage","0",false]]},
  "craft-top":{title:"Top crafting items",fields:[["tier","Item tier","10",true],["item_type","Item type (optional)","Sword",false]]},
- hero:{title:"Hero Advisor",fields:[["hero_class","Hero class","Soldier",true],["role","Role: fighter, rogue or spellcaster","fighter",true],["skills","Current skills (optional)","",false]]},
+ hero:{title:"Hero Advisor",fields:[["hero_class","Hero class","Soldier",true],["goal","Goal: tank, damage or evasion","",false],["skills","Up to 4 comma-separated skills","",false]]},
  skill:{title:"Skill lookup",fields:[["name","Exact skill name","",true]]},
  gems:{title:"Gem Calculator",fields:[["gold","Gold sale price","10000000",true],["gems","Gem sale price","100",true],["fee","Gold fee percentage","0",false],["gem_fee","Gem fee percentage","0",false]]}
 };
@@ -81,7 +82,7 @@ function marketFlow(i){
 }
 const hex=s=>Uint8Array.from(s.match(/../g)||[],x=>parseInt(x,16));
 export default {async fetch(req,env,ctx){
- if(req.method==="GET")return Response.json({service:"Guild Quartermaster",ready:!!env.DISCORD_PUBLIC_KEY,items:game.items.length,skills:game.skills.length,version:"merchant-upgrade-3",marketDatabase:!!env.MARKET_DB});
+ if(req.method==="GET")return Response.json({service:"Guild Quartermaster",ready:!!env.DISCORD_PUBLIC_KEY,items:game.items.length,skills:game.skills.length,version:"hero-advisor-4",marketDatabase:!!env.MARKET_DB});
  if(req.method!=="POST")return new Response("Method not allowed",{status:405});
  const raw=await req.text(), sig=req.headers.get("X-Signature-Ed25519")||"", ts=req.headers.get("X-Signature-Timestamp")||"";
  console.log("Discord POST received",JSON.stringify({hasSignature:!!sig,hasTimestamp:!!ts,bodyLength:raw.length}));
@@ -103,7 +104,7 @@ export default {async fetch(req,env,ctx){
  if(guild!=="1579171895067152406"){console.warn("Autocomplete guild mismatch");return choices([]);}
  try{
  const f=(i.data?.options||[]).find(x=>x.focused);
- const result=suggest(i.data.name==="skill"?game.skills:game.items,f?.value??"");
+ const result=i.data.name==="hero"&&f?.name==="hero_class"?suggest(classChoices,f.value):suggest(i.data.name==="skill"?game.skills:game.items,f?.value??"");
  console.log("Autocomplete response",JSON.stringify({command:i.data?.name,focused:f?.name,count:result.length}));
  return choices(result);
  }catch(err){console.error("Autocomplete failed",String(err));return choices([]);}
@@ -180,15 +181,6 @@ export default {async fetch(req,env,ctx){
  if(!items.length)return reply("No items match that tier and type.");
  return reply("**Tier "+o.tier+(o.item_type?" • "+o.item_type:"")+" — base gold/minute**\n"+items.map((x,j)=>(j+1)+". "+x.name+" — "+fmt(x.value/x.seconds*60)+" G/min").join("\n")+"\nGross base value, before costs, upgrades and market prices.");
  }
- if(i.data.name==="hero"){
- const advice={fighter:"Prioritize survivability: HP, defense, evasion where relevant; then damage and team synergy.",rogue:"Prioritize role-appropriate damage, critical stats and survivability. Check class-specific caps and innate skills.",spellcaster:"Prioritize attack and compatible damage skills while ensuring enough survivability."};
- const names=String(o.skills||"").split(/[,;\n]+/).map(x=>x.trim()).filter(Boolean).slice(0,4);
- const details=names.map(name=>{
-  const rows=game.skills.filter(x=>norm(x.name)===norm(name));
-  if(!rows.length)return "• "+name+": no exact match (use /skill).";
-  const first=rows[0];return "• **"+first.name+"** · "+first.rarity+" · Tier "+first.tier+": "+first.effect;
- });
- return reply(("**Hero Advisor — "+o.hero_class+"**\n"+(advice[o.role]||"Choose a valid role.")+"\n\n**Official skill effects (first matching tier)**\n"+(details.join("\n")||"Enter up to four comma-separated skill names.")+"\n\nThis is a role checklist and skill lookup, not a build rating. Check skill tiers, class eligibility and synergy before rerolling.").slice(0,1900));
- }
+ if(i.data.name==="hero")return reply(analyzeHero(game,o));
  return reply("Unknown command.");
 }};
