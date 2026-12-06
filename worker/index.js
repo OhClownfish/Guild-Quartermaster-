@@ -14,9 +14,36 @@ const suggest=(arr,q)=>{
 const choices=xs=>Response.json({type:8,data:{choices:xs}});
 const fmt=n=>Math.round(n).toLocaleString("en-US");
 const reply=content=>Response.json({type:4,data:{content,flags:64,allowed_mentions:{parse:[]}}});
+const forms={
+ market:{title:"Market Advisor",fields:[["item","Exact item name","Luxurious Aegis",true],["price","Listing price (gold)","10000000",true],["quantity","Quantity","1",false],["fee","Fee percentage (0 if none)","0",false]]},
+ craft:{title:"Crafting Optimizer",fields:[["item","Exact item name","Squire Sword",true],["cost","Material opportunity cost (gold)","0",true],["price","Sale price override (gold)","",false],["minutes","Actual minutes override","",false],["fee","Fee percentage","0",false]]},
+ "craft-top":{title:"Top crafting items",fields:[["tier","Item tier","10",true]]},
+ hero:{title:"Hero Advisor",fields:[["hero_class","Hero class","Soldier",true],["role","Role: fighter, rogue or spellcaster","fighter",true],["skills","Current skills (optional)","",false]]},
+ skill:{title:"Skill lookup",fields:[["name","Exact skill name","",true]]},
+ gems:{title:"Gem Calculator",fields:[["gold","Gold sale price","10000000",true],["gems","Gem sale price","100",true],["fee","Gold fee percentage","0",false],["gem_fee","Gem fee percentage","0",false]]}
+};
+const modal=name=>{
+ const f=forms[name];
+ return Response.json({type:9,data:{custom_id:"merchant:submit:"+name,title:f.title,components:f.fields.map(([id,label,placeholder,required])=>({type:1,components:[{type:4,custom_id:id,label,style:1,required,max_length:id==="skills"?300:100,...(placeholder?{placeholder}:{})}]}))}});
+};
+const numeric={price:[1,1e15],cost:[0,1e15],minutes:[0.001,1e8],quantity:[1,1e9],fee:[0,99],gem_fee:[0,99],gold:[1,1e15],gems:[1,1e12],tier:[1,30]};
+function modalOptions(i,name){
+ const fields=Object.fromEntries((i.data.components||[]).flatMap(r=>r.components||[r.component]).filter(Boolean).map(x=>[x.custom_id,String(x.value??"").trim()]));
+ return forms[name].fields.flatMap(([id,label,,required])=>{
+  let value=fields[id]||"";
+  if(!value){if(required)throw Error(label+" is required.");return [];}
+  if(numeric[id]){
+   if(!/^\d+(?:\.\d+)?$/.test(value))throw Error(label+" must be a number without separators.");
+   value=Number(value);const [lo,hi]=numeric[id];
+   if(!Number.isFinite(value)||value<lo||value>hi||(["quantity","tier"].includes(id)&&!Number.isInteger(value)))throw Error(label+" is outside the allowed range.");
+  }
+  if(id==="role"){value=norm(value);if(!["fighter","rogue","spellcaster"].includes(value))throw Error("Choose fighter, rogue or spellcaster.");}
+  return [{name:id,value}];
+ });
+}
 const hex=s=>Uint8Array.from(s.match(/../g)||[],x=>parseInt(x,16));
 export default {async fetch(req,env){
- if(req.method==="GET")return Response.json({service:"Guild Quartermaster",ready:!!env.DISCORD_PUBLIC_KEY,items:game.items.length,skills:game.skills.length,version:"autocomplete-diagnostics-4"});
+ if(req.method==="GET")return Response.json({service:"Guild Quartermaster",ready:!!env.DISCORD_PUBLIC_KEY,items:game.items.length,skills:game.skills.length,version:"merchant-dashboards-1"});
  if(req.method!=="POST")return new Response("Method not allowed",{status:405});
  const raw=await req.text(), sig=req.headers.get("X-Signature-Ed25519")||"", ts=req.headers.get("X-Signature-Timestamp")||"";
  console.log("Discord POST received",JSON.stringify({hasSignature:!!sig,hasTimestamp:!!ts,bodyLength:raw.length}));
@@ -44,6 +71,18 @@ export default {async fetch(req,env){
  }catch(err){console.error("Autocomplete failed",String(err));return choices([]);}
  }
  if((i.guild_id??i.guild?.id)!=="1579171895067152406")return reply("This tool is only available in the configured guild.");
+ if(i.type===3){
+ const id=i.data?.custom_id??"";
+ const name=id.startsWith("merchant:open:")?id.slice(14):"";
+ return Object.hasOwn(forms,name)?modal(name):reply("Unknown dashboard action.");
+ }
+ if(i.type===5){
+ const id=i.data?.custom_id??"";
+ const name=id.startsWith("merchant:submit:")?id.slice(16):"";
+ if(!Object.hasOwn(forms,name))return reply("Unknown form.");
+ try{i={...i,type:2,data:{name,options:modalOptions(i,name)}};}
+ catch(err){return reply(String(err.message||err));}
+ }
  if(i.type!==2)return reply("Use /market, /craft, /hero or /gems.");
  const o=Object.fromEntries((i.data.options||[]).map(x=>[x.name,x.value]));
  const fee=(o.fee??0)/100;

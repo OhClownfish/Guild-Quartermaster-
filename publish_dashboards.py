@@ -1,0 +1,36 @@
+import os, requests, time
+BASE="https://discord.com/api/v10"
+GUILD="1579171895067152406"
+HEAD={"Authorization":"Bot "+os.environ["DISCORD_TOKEN"]}
+def api(method,path,**kw):
+    for _ in range(5):
+        r=requests.request(method,BASE+path,headers=HEAD,timeout=30,**kw)
+        if r.status_code==429:
+            time.sleep(r.json().get("retry_after",2)); continue
+        r.raise_for_status()
+        return r.json() if r.content else None
+    raise RuntimeError("Rate limit")
+me=api("GET","/users/@me")["id"]
+channels=api("GET",f"/guilds/{GUILD}/channels")
+cat=next((c for c in channels if c["type"]==4 and c["name"]=="MERCHANT TOOLS"),None)
+if not cat:
+    cat=api("POST",f"/guilds/{GUILD}/channels",json={"name":"MERCHANT TOOLS","type":4})
+tools=[
+("bot-guide","📖 Merchant Tools","Welcome, merchant! Use the tools below. Results are private to you. Slash commands remain available.",0x5865F2,[("Market Advisor","market",1),("Crafting","craft",1),("Heroes","hero",1),("Gems","gems",1)]),
+("market-advisor","💰 Market Advisor","Look up official normal-quality item values and calculate net proceeds from your proposed price. No live market feed. Use /market for item autocomplete.",0xD97706,[("Calculate sale","market",1)]),
+("crafting-optimizer","⚒️ Crafting Optimizer","Calculate profit per slot or rank items by gross base value per minute. Rankings exclude materials and upgrades. Use /craft for autocomplete.",0x16A34A,[("Calculate profit","craft",1),("Top items by tier","craft-top",2)]),
+("hero-advisor","⚔️ Hero Advisor","Get role-based advice or look up official skill effects. Class-specific ratings are not yet available.",0xDC2626,[("Evaluate hero","hero",1),("Look up skill","skill",2)]),
+("gem-calculator","💎 Gem Calculator","Compare the net value of gold and gem sales with your own prices and fees.",0xA855F7,[("Compare trades","gems",1)])]
+channels=api("GET",f"/guilds/{GUILD}/channels")
+for name,title,description,color,buttons in tools:
+    c=next((x for x in channels if x["type"]==0 and x["name"]==name and x.get("parent_id")==cat["id"]),None)
+    if not c: raise RuntimeError(f"Missing channel {name}; run Setup Merchant Tools")
+    cid=c["id"]
+    payload={"embeds":[{"title":title,"description":description,"color":color,"footer":{"text":"Guild Quartermaster • Private results • Official game data"}}],"components":[{"type":1,"components":[{"type":2,"style":style,"label":label,"custom_id":"merchant:open:"+action} for label,action,style in buttons]}],"allowed_mentions":{"parse":[]}}
+    msgs=api("GET",f"/channels/{cid}/messages?limit=100")
+    existing=next((m for m in msgs if m["author"]["id"]==me and any(e.get("title")==title for e in m.get("embeds",[]))),None)
+    if existing:
+        api("PATCH",f"/channels/{cid}/messages/{existing['id']}",json=payload)
+    else:
+        api("POST",f"/channels/{cid}/messages",json=payload)
+    print("Published:",name,flush=True)
