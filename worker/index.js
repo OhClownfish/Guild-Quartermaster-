@@ -7,14 +7,19 @@ const fmt=n=>Math.round(n).toLocaleString("en-US");
 const reply=content=>Response.json({type:4,data:{content,flags:64,allowed_mentions:{parse:[]}}});
 const hex=s=>Uint8Array.from(s.match(/../g)||[],x=>parseInt(x,16));
 export default {async fetch(req,env){
- if(req.method==="GET")return Response.json({service:"Guild Quartermaster",ready:!!env.DISCORD_PUBLIC_KEY,items:game.items.length,skills:game.skills.length,version:"interaction-diagnostics-2"});
+ if(req.method==="GET")return Response.json({service:"Guild Quartermaster",ready:!!env.DISCORD_PUBLIC_KEY,items:game.items.length,skills:game.skills.length,version:"interaction-diagnostics-3"});
  if(req.method!=="POST")return new Response("Method not allowed",{status:405});
  const raw=await req.text(), sig=req.headers.get("X-Signature-Ed25519")||"", ts=req.headers.get("X-Signature-Timestamp")||"";
  console.log("Discord POST received",JSON.stringify({hasSignature:!!sig,hasTimestamp:!!ts,bodyLength:raw.length}));
  try{
- if(!/^[a-f0-9]{128}$/i.test(sig)||!/^[a-f0-9]{64}$/i.test(env.DISCORD_PUBLIC_KEY||"")||!/^\d+$/.test(ts)||Math.abs(Date.now()/1000-Number(ts))>300)throw Error();
- const key=await crypto.subtle.importKey("raw",hex(env.DISCORD_PUBLIC_KEY),{name:"Ed25519"},false,["verify"]);
- if(!await crypto.subtle.verify("Ed25519",key,hex(sig),new TextEncoder().encode(ts+raw)))throw Error();
+ const publicKey=(env.DISCORD_PUBLIC_KEY||"").trim();
+ if(!/^[a-f0-9]{128}$/i.test(sig))throw Error("Missing or malformed signature header");
+ if(!/^[a-f0-9]{64}$/i.test(publicKey))throw Error("Missing or malformed public key");
+ if(!/^\d+$/.test(ts))throw Error("Missing or malformed timestamp");
+ const age=Date.now()/1000-Number(ts);
+ if(Math.abs(age)>300)throw Error("Timestamp outside permitted window; age seconds: "+Math.round(age));
+ const key=await crypto.subtle.importKey("raw",hex(publicKey),{name:"Ed25519"},false,["verify"]);
+ if(!await crypto.subtle.verify("Ed25519",key,hex(sig),new TextEncoder().encode(ts+raw)))throw Error("Cryptographic verification failed");
  }catch(err){console.warn("Discord signature rejected",String(err));return new Response("Invalid signature",{status:401});}
  let i;try{i=JSON.parse(raw)}catch{return new Response("Invalid JSON",{status:400});}
  console.log("Discord verified interaction",JSON.stringify({type:i.type,command:i.data?.name,guild:i.guild_id??i.guild?.id}));
