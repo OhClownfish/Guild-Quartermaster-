@@ -5,5 +5,8 @@
   "observability": {
     "enabled": true,
     "head_sampling_rate": 1
+  },
+  "vars": {
+    "DISCORD_PUBLIC_KEY": "889d81e8950616296b534947d20fa6c3a2801aa0a396e520b3e3f2f576f4301e"
   }
 }
