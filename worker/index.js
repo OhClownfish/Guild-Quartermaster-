@@ -1,4 +1,5 @@
 import game from "./game-data.json";
+import {marketCommunity} from "./market-community.js";
 const norm=s=>String(s??"").trim().toLowerCase();
 const findItem=s=>game.items.find(x=>norm(x.name)===norm(s));
 const suggest=(arr,q)=>{
@@ -15,6 +16,8 @@ const choices=xs=>Response.json({type:8,data:{choices:xs}});
 const fmt=n=>Math.round(n).toLocaleString("en-US");
 const reply=content=>Response.json({type:4,data:{content,flags:64,allowed_mentions:{parse:[]}}});
 const forms={
+ "price-report":{title:"Report market price",fields:[["item","Exact item name","Luxurious Aegis",true],["quality","Quality","normal",true],["currency","Currency: gold or gems","gold",true],["price","Observed asking price per item","10000000",true]]},
+ "price-history":{title:"Community market prices",fields:[["item","Exact item name","Luxurious Aegis",true],["quality","Quality","normal",true],["currency","Currency: gold or gems","gold",true]]},
  market:{title:"Market Advisor",fields:[["item","Exact item name","Luxurious Aegis",true],["price","Listing price (gold)","10000000",true],["quantity","Quantity","1",false],["fee","Fee percentage (0 if none)","0",false]]},
  craft:{title:"Crafting Optimizer",fields:[["item","Exact item name","Squire Sword",true],["cost","Material opportunity cost (gold)","0",true],["price","Sale price override (gold)","",false],["minutes","Actual minutes override","",false],["fee","Fee percentage","0",false]]},
  "craft-top":{title:"Top crafting items",fields:[["tier","Item tier","10",true]]},
@@ -42,8 +45,8 @@ function modalOptions(i,name){
  });
 }
 const hex=s=>Uint8Array.from(s.match(/../g)||[],x=>parseInt(x,16));
-export default {async fetch(req,env){
- if(req.method==="GET")return Response.json({service:"Guild Quartermaster",ready:!!env.DISCORD_PUBLIC_KEY,items:game.items.length,skills:game.skills.length,version:"merchant-dashboards-1"});
+export default {async fetch(req,env,ctx){
+ if(req.method==="GET")return Response.json({service:"Guild Quartermaster",ready:!!env.DISCORD_PUBLIC_KEY,items:game.items.length,skills:game.skills.length,version:"community-market-1",marketDatabase:!!env.MARKET_DB});
  if(req.method!=="POST")return new Response("Method not allowed",{status:405});
  const raw=await req.text(), sig=req.headers.get("X-Signature-Ed25519")||"", ts=req.headers.get("X-Signature-Timestamp")||"";
  console.log("Discord POST received",JSON.stringify({hasSignature:!!sig,hasTimestamp:!!ts,bodyLength:raw.length}));
@@ -85,6 +88,18 @@ export default {async fetch(req,env){
  }
  if(i.type!==2)return reply("Use /market, /craft, /hero or /gems.");
  const o=Object.fromEntries((i.data.options||[]).map(x=>[x.name,x.value]));
+ if(["price-report","price-history"].includes(i.data.name)){
+ if(!env.MARKET_DB)return reply("Community database is not connected yet.");
+ // Acknowledge immediately; D1 latency cannot exceed Discord's initial response deadline.
+ ctx.waitUntil((async()=>{
+  let content;
+  try{content=await marketCommunity(env,i,o,findItem(o.item));}
+  catch(err){console.error("Community market operation failed",String(err));content="Market database unavailable. Try again later.";}
+  const r=await fetch("https://discord.com/api/v10/webhooks/"+i.application_id+"/"+i.token+"/messages/@original",{method:"PATCH",headers:{"Content-Type":"application/json"},body:JSON.stringify({content,allowed_mentions:{parse:[]}})});
+  if(!r.ok)console.error("Community response delivery failed",r.status);
+ })());
+ return Response.json({type:5,data:{flags:64}});
+ }
  const fee=(o.fee??0)/100;
  if(i.data.name==="market"){
  const item=findItem(o.item), base=o.base??item?.value;
