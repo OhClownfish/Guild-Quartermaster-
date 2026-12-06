@@ -11,7 +11,7 @@ dict(name="market",description="Calculate net market sale proceeds",options=[opt
 dict(name="craft",description="Calculate crafting profitability per slot",options=[opt("item","Item name",autocomplete=True),num("cost","Total material opportunity cost"),num("price","Sale price override",1,False),num("minutes","Actual crafting minutes override",0.001,False),num("resource","Units of selected resource",0.001,False),fee()]),
 dict(name="hero",description="Get a general hero role checklist",options=[opt("hero_class","Hero class"),opt("role","Hero role",choices=[dict(name=x.title(),value=x) for x in ["fighter","rogue","spellcaster"]]),opt("skills","Current skills",3,False)]),
 dict(name="gems",description="Compare a gold sale with a gem sale",options=[num("gold","Gold sale price",1),num("gems","Gem sale price",1),fee(),fee("gem_fee")])]
-commands += [dict(name="skill",description="Look up official skill effects",options=[opt("name","Exact skill name")]),dict(name="craft-top",description="Rank items by gross base value per minute",options=[opt("tier","Item tier",4,min_value=1,max_value=30)])]
+commands += [dict(name="skill",description="Look up official skill effects",options=[opt("name","Skill name",autocomplete=True)]),dict(name="craft-top",description="Rank items by gross base value per minute",options=[opt("tier","Item tier",4,min_value=1,max_value=30),opt("item_type","Optional exact item type",3,False)])]
 import time
 url=f"https://discord.com/api/v10/applications/{APP}/guilds/{GUILD}/commands"
 headers={"Authorization":"Bot "+os.environ["DISCORD_TOKEN"]}

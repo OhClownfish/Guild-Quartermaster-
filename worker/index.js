@@ -20,7 +20,7 @@ const forms={
  "price-history":{title:"Community market prices",fields:[["item","Exact item name","Luxurious Aegis",true],["quality","Quality","normal",true],["currency","Currency: gold or gems","gold",true]]},
  market:{title:"Market Advisor",fields:[["item","Exact item name","Luxurious Aegis",true],["price","Listing price (gold)","10000000",true],["quantity","Quantity","1",false],["fee","Fee percentage (0 if none)","0",false]]},
  craft:{title:"Crafting Optimizer",fields:[["item","Exact item name","Squire Sword",true],["cost","Material opportunity cost (gold)","0",true],["price","Sale price override (gold)","",false],["minutes","Actual minutes override","",false],["fee","Fee percentage","0",false]]},
- "craft-top":{title:"Top crafting items",fields:[["tier","Item tier","10",true]]},
+ "craft-top":{title:"Top crafting items",fields:[["tier","Item tier","10",true],["item_type","Item type (optional)","Sword",false]]},
  hero:{title:"Hero Advisor",fields:[["hero_class","Hero class","Soldier",true],["role","Role: fighter, rogue or spellcaster","fighter",true],["skills","Current skills (optional)","",false]]},
  skill:{title:"Skill lookup",fields:[["name","Exact skill name","",true]]},
  gems:{title:"Gem Calculator",fields:[["gold","Gold sale price","10000000",true],["gems","Gem sale price","100",true],["fee","Gold fee percentage","0",false],["gem_fee","Gem fee percentage","0",false]]}
@@ -44,9 +44,44 @@ function modalOptions(i,name){
   return [{name:id,value}];
  });
 }
+const privateMenu=(content,components)=>Response.json({type:4,data:{content,flags:64,components,allowed_mentions:{parse:[]}}});
+const menuRow=(id,placeholder,options)=>({type:1,components:[{type:3,custom_id:id,placeholder,options}]});
+const qualityOptions=["normal","superior","flawless","epic","legendary"].map(x=>({label:x[0].toUpperCase()+x.slice(1),value:x}));
+const currencyOptions=[{label:"Gold",value:"gold"},{label:"Gems",value:"gems"}];
+const lookupModal=()=>Response.json({type:9,data:{custom_id:"merchant:submit:find-market",title:"Find market item",components:[{type:1,components:[{type:4,custom_id:"query",label:"Part of the item name",style:1,required:true,min_length:2,max_length:100}]}]}});
+const marketSearch=query=>{
+ const hits=suggest(game.items,query);
+ if(!hits.length)return reply("No matching items. Try another part of the name.");
+ return privateMenu("**Choose an item** • Showing up to 25 matches.",[menuRow("market:pick","Select an item",hits.map(x=>({label:x.name,value:String(game.items.findIndex(y=>norm(y.name)===norm(x.value)))})))]);
+};
+function marketFlow(i){
+ const id=i.data?.custom_id??"", value=i.data?.values?.[0];
+ if(id==="merchant:open:find-market")return lookupModal();
+ if(id==="market:pick"){
+  const item=game.items[Number(value)];
+  if(!item||!/^\d+$/.test(value))return reply("Item not found.");
+  return privateMenu("**"+item.name+"** • Tier "+item.tier+" • Normal base "+fmt(item.value)+" G",[menuRow("market:quality:"+value,"Select quality",qualityOptions)]);
+ }
+ if(id.startsWith("market:quality:")){
+  const ix=id.split(":")[2],item=game.items[Number(ix)];
+  if(!item||!qualityOptions.some(x=>x.value===value))return reply("Invalid selection.");
+  return privateMenu("**"+item.name+" — "+value+"**",[menuRow("market:currency:"+ix+":"+value,"Select currency",currencyOptions)]);
+ }
+ if(id.startsWith("market:currency:")){
+  const [, ,ix,q]=id.split(":"),item=game.items[Number(ix)];
+  if(!item||!qualityOptions.some(x=>x.value===q)||!currencyOptions.some(x=>x.value===value))return reply("Invalid selection.");
+  return privateMenu("**"+item.name+" — "+q+" — "+value+"**",[{type:1,components:[{type:2,style:1,label:"View price advice",custom_id:"market:history:"+ix+":"+q+":"+value},{type:2,style:2,label:"Report asking price",custom_id:"market:report:"+ix+":"+q+":"+value}]}]);
+ }
+ if(id.startsWith("market:report:")){
+  const [, ,ix,q,c]=id.split(":");
+  if(!game.items[Number(ix)]||!qualityOptions.some(x=>x.value===q)||!currencyOptions.some(x=>x.value===c))return reply("Invalid selection.");
+  return Response.json({type:9,data:{custom_id:"market:submit:"+ix+":"+q+":"+c,title:"Report asking price",components:[{type:1,components:[{type:4,custom_id:"price",label:"Price per item (whole number)",style:1,required:true,max_length:16}]}]}});
+ }
+ return null;
+}
 const hex=s=>Uint8Array.from(s.match(/../g)||[],x=>parseInt(x,16));
 export default {async fetch(req,env,ctx){
- if(req.method==="GET")return Response.json({service:"Guild Quartermaster",ready:!!env.DISCORD_PUBLIC_KEY,items:game.items.length,skills:game.skills.length,version:"community-market-1",marketDatabase:!!env.MARKET_DB});
+ if(req.method==="GET")return Response.json({service:"Guild Quartermaster",ready:!!env.DISCORD_PUBLIC_KEY,items:game.items.length,skills:game.skills.length,version:"merchant-upgrade-2",marketDatabase:!!env.MARKET_DB});
  if(req.method!=="POST")return new Response("Method not allowed",{status:405});
  const raw=await req.text(), sig=req.headers.get("X-Signature-Ed25519")||"", ts=req.headers.get("X-Signature-Timestamp")||"";
  console.log("Discord POST received",JSON.stringify({hasSignature:!!sig,hasTimestamp:!!ts,bodyLength:raw.length}));
@@ -68,7 +103,7 @@ export default {async fetch(req,env,ctx){
  if(guild!=="1579171895067152406"){console.warn("Autocomplete guild mismatch");return choices([]);}
  try{
  const f=(i.data?.options||[]).find(x=>x.focused);
- const result=suggest(game.items,f?.value??"");
+ const result=suggest(i.data.name==="skill"?game.skills:game.items,f?.value??"");
  console.log("Autocomplete response",JSON.stringify({command:i.data?.name,focused:f?.name,count:result.length}));
  return choices(result);
  }catch(err){console.error("Autocomplete failed",String(err));return choices([]);}
@@ -76,15 +111,30 @@ export default {async fetch(req,env,ctx){
  if((i.guild_id??i.guild?.id)!=="1579171895067152406")return reply("This tool is only available in the configured guild.");
  if(i.type===3){
  const id=i.data?.custom_id??"";
+ const flow=marketFlow(i);if(flow)return flow;
+ if(id.startsWith("market:history:")){
+ const [, ,ix,quality,currency]=id.split(":");const item=game.items[Number(ix)];
+ if(!item)return reply("Item no longer available.");
+ i={...i,type:2,data:{name:"price-history",options:[{name:"item",value:item.name},{name:"quality",value:quality},{name:"currency",value:currency}]}};
+ }else{
  const name=id.startsWith("merchant:open:")?id.slice(14):"";
  return Object.hasOwn(forms,name)?modal(name):reply("Unknown dashboard action.");
  }
+ }
  if(i.type===5){
  const id=i.data?.custom_id??"";
+ if(id==="merchant:submit:find-market")return marketSearch(i.data.components?.[0]?.components?.[0]?.value??"");
+ if(id.startsWith("market:submit:")){
+ const [, ,ix,quality,currency]=id.split(":");const item=game.items[Number(ix)];
+ const price=Number(i.data.components?.[0]?.components?.[0]?.value);
+ if(!item||!Number.isSafeInteger(price)||price<1)return reply("Invalid item or price.");
+ i={...i,type:2,data:{name:"price-report",options:[{name:"item",value:item.name},{name:"quality",value:quality},{name:"currency",value:currency},{name:"price",value:price}]}};
+ }else{
  const name=id.startsWith("merchant:submit:")?id.slice(16):"";
  if(!Object.hasOwn(forms,name))return reply("Unknown form.");
  try{i={...i,type:2,data:{name,options:modalOptions(i,name)}};}
  catch(err){return reply(String(err.message||err));}
+ }
  }
  if(i.type!==2)return reply("Use /market, /craft, /hero or /gems.");
  const o=Object.fromEntries((i.data.options||[]).map(x=>[x.name,x.value]));
@@ -124,8 +174,9 @@ export default {async fetch(req,env,ctx){
  return reply(("**"+matches[0].name+"**\n"+matches.slice(0,6).map(x=>"Tier "+x.tier+" • "+x.rarity+": "+x.effect+"\nClasses: "+x.classes).join("\n\n")).slice(0,1900));
  }
  if(i.data.name==="craft-top"){
- const items=game.items.filter(x=>x.tier===o.tier).sort((a,b)=>b.value/b.seconds-a.value/a.seconds).slice(0,10);
- return reply("**Tier "+o.tier+" — base gold/minute**\n"+items.map((x,j)=>(j+1)+". "+x.name+" — "+fmt(x.value/x.seconds*60)+" G/min").join("\n")+"\nGross base value, before costs, upgrades and market prices.");
+ const items=game.items.filter(x=>x.tier===o.tier&&(!o.item_type||norm(x.type)===norm(o.item_type))).sort((a,b)=>b.value/b.seconds-a.value/a.seconds).slice(0,10);
+ if(!items.length)return reply("No items match that tier and type.");
+ return reply("**Tier "+o.tier+(o.item_type?" • "+o.item_type:"")+" — base gold/minute**\n"+items.map((x,j)=>(j+1)+". "+x.name+" — "+fmt(x.value/x.seconds*60)+" G/min").join("\n")+"\nGross base value, before costs, upgrades and market prices.");
  }
  if(i.data.name==="hero"){
  const advice={fighter:"Prioritize survivability: HP, defense, evasion where relevant; then damage and team synergy.",rogue:"Prioritize role-appropriate damage, critical stats and survivability. Check class-specific caps and innate skills.",spellcaster:"Prioritize attack and compatible damage skills while ensuring enough survivability."};
