@@ -12,6 +12,8 @@ async function prepare(db){await db.batch(schema.map(sql=>db.prepare(sql)));}
 async function reporterId(i){const id=i.member?.user?.id??i.user?.id;if(!id)throw Error("No reporter identity.");const digest=await crypto.subtle.digest("SHA-256",new TextEncoder().encode("guild-quartermaster:market:"+id));return [...new Uint8Array(digest)].map(x=>x.toString(16).padStart(2,"0")).join("");}
 export async function marketCommunity(env,i,o,item){
  if(!env.MARKET_DB)return "Community market database is not connected yet. Use Calculate sale in the meantime.";
+ if(i.data.name==="market-overview")return overview(env.MARKET_DB);
+ if(i.data.name==="my-reports")return myReports(env.MARKET_DB,i);
  if(!item)return "Unknown item. Enter its exact official name or use /market autocomplete.";
  const quality=String(o.quality||"").trim().toLowerCase(), currency=String(o.currency||"").trim().toLowerCase();
  if(!qualities.includes(quality))return "Choose normal, superior, flawless, epic or legendary.";
@@ -39,4 +41,32 @@ export async function marketCommunity(env,i,o,item){
  const history=[...daily.entries()].slice(0,7).reverse();
  msg+="\n\n**Recent daily medians (UTC)**\n"+history.map(([d,prices])=>d+": "+fmt(median(prices))+" "+unit+" ("+prices.length+" reports)").join("\n");
  return msg.slice(0,1900);
+}
+
+async function overview(db){
+ await prepare(db);
+ const now=Date.now();
+ const result=await db.prepare("SELECT item,quality,currency,reporter,price,reported_at FROM market_reports WHERE reported_at>=? ORDER BY reported_at DESC LIMIT 3000").bind(now-14*DAY).all();
+ const groups=new Map();
+ for(const row of result.results||[]){
+  const key=JSON.stringify([row.item,row.quality,row.currency]);
+  if(!groups.has(key))groups.set(key,{...row,recent:new Map(),prior:new Map()});
+  const g=groups.get(key),target=row.reported_at>=now-7*DAY?g.recent:g.prior;
+  if(!target.has(row.reporter))target.set(row.reporter,row.price);
+ }
+ const ranked=[...groups.values()].filter(g=>g.recent.size>=3).sort((a,b)=>b.recent.size-a.recent.size).slice(0,8);
+ if(!ranked.length)return "**Community market overview**\nNot enough independent reports yet. At least three distinct reporters per item, quality and currency in the last seven days are needed.";
+ return ("**Community market overview — most reported**\nBased on up to 3,000 recent asking-price reports; not confirmed sales.\n\n"+ranked.map(g=>{
+ const current=median([...g.recent.values()]);
+ const change=g.prior.size>=3?((current/median([...g.prior.values()])-1)*100):null;
+ return "**"+g.item+"** · "+g.quality+" · "+fmt(current)+" "+(g.currency==="gold"?"G":"gems")+" · "+g.recent.size+" reporters"+(change===null?" · insufficient prior data":" · "+(change>=0?"+":"")+change.toFixed(1)+"% vs prior week");
+ }).join("\n")).slice(0,1900);
+}
+async function myReports(db,i){
+ await prepare(db);
+ const reporter=await reporterId(i);
+ const result=await db.prepare("SELECT item,quality,currency,price,reported_at FROM market_reports WHERE reporter=? ORDER BY reported_at DESC LIMIT 15").bind(reporter).all();
+ const rows=result.results||[];
+ if(!rows.length)return "You have not reported any market prices yet.";
+ return ("**Your latest market reports**\n"+rows.map(r=>new Date(r.reported_at).toISOString().slice(0,10)+" · "+r.item+" · "+r.quality+" · "+fmt(r.price)+" "+r.currency).join("\n")).slice(0,1900);
 }

@@ -81,7 +81,7 @@ function marketFlow(i){
 }
 const hex=s=>Uint8Array.from(s.match(/../g)||[],x=>parseInt(x,16));
 export default {async fetch(req,env,ctx){
- if(req.method==="GET")return Response.json({service:"Guild Quartermaster",ready:!!env.DISCORD_PUBLIC_KEY,items:game.items.length,skills:game.skills.length,version:"merchant-upgrade-2",marketDatabase:!!env.MARKET_DB});
+ if(req.method==="GET")return Response.json({service:"Guild Quartermaster",ready:!!env.DISCORD_PUBLIC_KEY,items:game.items.length,skills:game.skills.length,version:"merchant-upgrade-3",marketDatabase:!!env.MARKET_DB});
  if(req.method!=="POST")return new Response("Method not allowed",{status:405});
  const raw=await req.text(), sig=req.headers.get("X-Signature-Ed25519")||"", ts=req.headers.get("X-Signature-Timestamp")||"";
  console.log("Discord POST received",JSON.stringify({hasSignature:!!sig,hasTimestamp:!!ts,bodyLength:raw.length}));
@@ -112,7 +112,9 @@ export default {async fetch(req,env,ctx){
  if(i.type===3){
  const id=i.data?.custom_id??"";
  const flow=marketFlow(i);if(flow)return flow;
- if(id.startsWith("market:history:")){
+ if(["merchant:open:market-overview","merchant:open:my-reports"].includes(id)){
+ i={...i,type:2,data:{name:id.slice(14),options:[]}};
+ }else if(id.startsWith("market:history:")){
  const [, ,ix,quality,currency]=id.split(":");const item=game.items[Number(ix)];
  if(!item)return reply("Item no longer available.");
  i={...i,type:2,data:{name:"price-history",options:[{name:"item",value:item.name},{name:"quality",value:quality},{name:"currency",value:currency}]}};
@@ -138,7 +140,7 @@ export default {async fetch(req,env,ctx){
  }
  if(i.type!==2)return reply("Use /market, /craft, /hero or /gems.");
  const o=Object.fromEntries((i.data.options||[]).map(x=>[x.name,x.value]));
- if(["price-report","price-history"].includes(i.data.name)){
+ if(["price-report","price-history","market-overview","my-reports"].includes(i.data.name)){
  if(!env.MARKET_DB)return reply("Community database is not connected yet.");
  // Acknowledge immediately; D1 latency cannot exceed Discord's initial response deadline.
  ctx.waitUntil((async()=>{
@@ -180,7 +182,13 @@ export default {async fetch(req,env,ctx){
  }
  if(i.data.name==="hero"){
  const advice={fighter:"Prioritize survivability: HP, defense, evasion where relevant; then damage and team synergy.",rogue:"Prioritize role-appropriate damage, critical stats and survivability. Check class-specific caps and innate skills.",spellcaster:"Prioritize attack and compatible damage skills while ensuring enough survivability."};
- return reply("**Hero Advisor — "+o.hero_class+"**\n"+advice[o.role]+"\nSkills supplied: "+(o.skills||"None")+"\nThis is a general role checklist, not a class-specific skill rating. Compare skill synergy and avoid rerolling solely on this result.");
+ const names=String(o.skills||"").split(/[,;\n]+/).map(x=>x.trim()).filter(Boolean).slice(0,4);
+ const details=names.map(name=>{
+  const rows=game.skills.filter(x=>norm(x.name)===norm(name));
+  if(!rows.length)return "• "+name+": no exact match (use /skill).";
+  const first=rows[0];return "• **"+first.name+"** · "+first.rarity+" · Tier "+first.tier+": "+first.effect;
+ });
+ return reply(("**Hero Advisor — "+o.hero_class+"**\n"+(advice[o.role]||"Choose a valid role.")+"\n\n**Official skill effects (first matching tier)**\n"+(details.join("\n")||"Enter up to four comma-separated skill names.")+"\n\nThis is a role checklist and skill lookup, not a build rating. Check skill tiers, class eligibility and synergy before rerolling.").slice(0,1900));
  }
  return reply("Unknown command.");
 }};
