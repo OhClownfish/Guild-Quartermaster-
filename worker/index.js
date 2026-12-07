@@ -1,4 +1,5 @@
 import game from "./game-data.json";
+import {rosterAction} from "./hero-roster.js";
 import {analyzeHero,classChoices,eligibleSkills} from "./hero-advisor.js";
 import {marketCommunity,notificationBatch,acknowledgeAlert} from "./market-community.js";
 const norm=s=>String(s??"").trim().toLowerCase();
@@ -140,7 +141,7 @@ function decodeBuild(s){
 }
 function buildPanel(b){
  const state=stateId(b.c,b.g,b.ids);
- return privateMenu("**"+b.name+" — "+b.g+" build**\n"+(b.ids.length?b.ids.map((ix,j)=>(j+1)+". "+game.skills[ix].name).join("\n"):"No skills selected.")+"\n"+b.ids.length+"/4 skills selected.",[buttonRow([...(b.ids.length<4?[btn("Add skill","hb:add:"+state,1)]:[]),...(b.ids.length?[btn("Undo last","hb:undo:"+state)]:[]),btn("Analyze build","hb:done:"+state,1)])]);
+ return privateMenu("**"+b.name+" — "+b.g+" build**\n"+(b.ids.length?b.ids.map((ix,j)=>(j+1)+". "+game.skills[ix].name).join("\n"):"No skills selected.")+"\n"+b.ids.length+"/4 skills selected.",[buttonRow([...(b.ids.length<4?[btn("Add skill","hb:add:"+state,1)]:[]),...(b.ids.length?[btn("Undo last","hb:undo:"+state)]:[]),btn("Analyze build","hb:done:"+state,1),btn("Save hero","hb:save:"+state,1)])]);
 }
 function buildFlow(i){
  const id=i.data?.custom_id??"",value=i.data?.values?.[0];
@@ -175,6 +176,7 @@ function buildFlow(i){
  if(!id.startsWith("hb:"))return null;
  const action=id.split(":")[1],state=id.split(":").slice(2).join(":"),b=decodeBuild(state);
  if(!b)return reply("This build selection expired. Start a new build.");
+ if(i.type===3&&action==="save")return Response.json({type:9,data:{custom_id:"hr:save:"+state,title:"Save hero to your roster",components:[{type:1,components:[{type:4,custom_id:"nickname",label:"Hero name or nickname",style:1,required:true,max_length:60}]}]}});
  if(i.type===3&&action==="add"&&b.ids.length<4)return Response.json({type:9,data:{custom_id:"hb:search:"+state,title:"Search eligible skills",components:[{type:1,components:[{type:4,custom_id:"query",label:"Part of skill name",style:1,required:true,min_length:1,max_length:100}]}]}});
  if(i.type===5&&action==="search"){
  const query=i.data.components?.[0]?.components?.[0]?.value??"";
@@ -214,7 +216,7 @@ export default {async fetch(req,env,ctx){
  if(body.action==="scan")return Response.json(await notificationBatch(env.MARKET_DB));
  return new Response("Invalid action",{status:400});
  }
- if(req.method==="GET")return Response.json({service:"Guild Quartermaster",ready:!!env.DISCORD_PUBLIC_KEY,items:game.items.length,skills:game.skills.length,version:"market-alerts-8",marketDatabase:!!env.MARKET_DB});
+ if(req.method==="GET")return Response.json({service:"Guild Quartermaster",ready:!!env.DISCORD_PUBLIC_KEY,items:game.items.length,skills:game.skills.length,version:"hero-roster-9",marketDatabase:!!env.MARKET_DB});
  if(req.method!=="POST")return new Response("Method not allowed",{status:405});
  const raw=await req.text(), sig=req.headers.get("X-Signature-Ed25519")||"", ts=req.headers.get("X-Signature-Timestamp")||"";
  console.log("Discord POST received",JSON.stringify({hasSignature:!!sig,hasTimestamp:!!ts,bodyLength:raw.length}));
@@ -242,6 +244,22 @@ export default {async fetch(req,env,ctx){
  }catch(err){console.error("Autocomplete failed",String(err));return choices([]);}
  }
  if((i.guild_id??i.guild?.id)!=="1579171895067152406")return reply("This tool is only available in the configured guild.");
+ const rosterId=i.data?.custom_id??"";
+ if((i.type===3&&(rosterId==="merchant:open:hero-roster"||rosterId.startsWith("hr:")))||(i.type===5&&rosterId.startsWith("hr:save:"))){
+ if(!env.MARKET_DB)return reply("Hero storage is not connected.");
+ const action=rosterId==="merchant:open:hero-roster"?"list":rosterId.split(":")[1];
+ if(!["save","list","view","show","analyze","delete-confirm","delete"].includes(action))return reply("Unknown roster action.");
+ const saved=action==="save"?decodeBuild(rosterId.slice(8)):null;
+ if(action==="save"&&(i.type!==5||!saved))return reply("Build expired. Please create it again.");
+ ctx.waitUntil((async()=>{
+ let payload;
+ try{payload=await rosterAction(env.MARKET_DB,i,game,action,saved);}
+ catch(err){console.error("Roster operation failed",String(err));payload={content:"Roster unavailable. Try again later.",components:[],allowed_mentions:{parse:[]}};}
+ const r=await fetch("https://discord.com/api/v10/webhooks/"+i.application_id+"/"+i.token+"/messages/@original",{method:"PATCH",headers:{"Content-Type":"application/json"},body:JSON.stringify(payload)});
+ if(!r.ok)console.error("Roster response delivery failed",r.status);
+ })());
+ return Response.json({type:5,data:{flags:64}});
+ }
  const build=buildFlow(i);if(build)return build;
  const guided=guidedFlow(i);if(guided)return guided;
  if(i.type===3){
