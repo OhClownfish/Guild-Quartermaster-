@@ -216,7 +216,7 @@ export default {async fetch(req,env,ctx){
  if(body.action==="scan")return Response.json(await notificationBatch(env.MARKET_DB));
  return new Response("Invalid action",{status:400});
  }
- if(req.method==="GET")return Response.json({service:"Guild Quartermaster",ready:!!env.DISCORD_PUBLIC_KEY,items:game.items.length,skills:game.skills.length,version:"hero-roster-9",marketDatabase:!!env.MARKET_DB});
+ if(req.method==="GET")return Response.json({service:"Guild Quartermaster",ready:!!env.DISCORD_PUBLIC_KEY,items:game.items.length,skills:game.skills.length,version:"team-builder-10",marketDatabase:!!env.MARKET_DB});
  if(req.method!=="POST")return new Response("Method not allowed",{status:405});
  const raw=await req.text(), sig=req.headers.get("X-Signature-Ed25519")||"", ts=req.headers.get("X-Signature-Timestamp")||"";
  console.log("Discord POST received",JSON.stringify({hasSignature:!!sig,hasTimestamp:!!ts,bodyLength:raw.length}));
@@ -245,10 +245,10 @@ export default {async fetch(req,env,ctx){
  }
  if((i.guild_id??i.guild?.id)!=="1579171895067152406")return reply("This tool is only available in the configured guild.");
  const rosterId=i.data?.custom_id??"";
- if((i.type===3&&(rosterId==="merchant:open:hero-roster"||rosterId.startsWith("hr:")))||(i.type===5&&rosterId.startsWith("hr:save:"))){
+ if((i.type===3&&(rosterId==="merchant:open:hero-roster"||rosterId==="merchant:open:team-builder"||rosterId.startsWith("hr:")))||(i.type===5&&rosterId.startsWith("hr:save:"))){
  if(!env.MARKET_DB)return reply("Hero storage is not connected.");
- const action=rosterId==="merchant:open:hero-roster"?"list":rosterId.split(":")[1];
- if(!["save","list","view","show","analyze","delete-confirm","delete"].includes(action))return reply("Unknown roster action.");
+ const action=rosterId==="merchant:open:hero-roster"?"list":rosterId==="merchant:open:team-builder"?"team-home":rosterId.split(":")[1];
+ if(!["save","list","view","show","analyze","delete-confirm","delete","team-home","team-size","team-profile","team-auto","team-manual","team-selected","team-review"].includes(action))return reply("Unknown roster action.");
  const saved=action==="save"?decodeBuild(rosterId.slice(8)):null;
  if(action==="save"&&(i.type!==5||!saved))return reply("Build expired. Please create it again.");
  ctx.waitUntil((async()=>{

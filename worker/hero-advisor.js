@@ -53,3 +53,12 @@ export function analyzeHero(game,o){
 }
 
 export function eligibleSkills(game,name){const c=classes.find(x=>norm(x.name)===norm(name));return c?game.skills.filter(s=>eligible(s,c)):[];}
+
+export function rosterMetrics(game,hero){
+ const c=classes.find(x=>norm(x.name)===norm(hero.hero_class));
+ if(!c)return {role:"unknown",score:0,known:0,weak:0,slots:0};
+ const names=JSON.parse(hero.skills),goal=hero.goal;
+ const skills=names.map(n=>game.skills.find(s=>norm(s.name)===norm(n)&&eligible(s,c))).filter(Boolean);
+ const scores=skills.map(s=>fit(tags(s.effect),goal));
+ return {role:c.role,score:scores.reduce((a,b)=>a+b,0),known:skills.length,weak:scores.filter(x=>x<=1).length,slots:names.length};
+}
