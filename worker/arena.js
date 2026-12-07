@@ -1,0 +1,107 @@
+import {classChoices,eligibleSkills} from "./hero-advisor.js";
+import {BUDGET,slots,slotItems,itemCost,skillCost,enchantCost,evaluate,move} from "./arena-engine.js";
+const schema=[
+"CREATE TABLE IF NOT EXISTS arena_heroes(uid TEXT PRIMARY KEY,build TEXT NOT NULL,version INTEGER NOT NULL DEFAULT 0)",
+"CREATE TABLE IF NOT EXISTS arena_duels(id TEXT PRIMARY KEY,a TEXT NOT NULL,b TEXT NOT NULL,status TEXT NOT NULL,state TEXT NOT NULL,version INTEGER NOT NULL DEFAULT 0,updated INTEGER NOT NULL)"
+];
+const row=components=>({type:1,components}),btn=(label,custom_id,style=2)=>({type:2,label,custom_id,style});
+const payload=(content,components=[])=>({content,components,allowed_mentions:{parse:[]}});
+const menu=(id,placeholder,options,type=3)=>row([{type,custom_id:id,placeholder,...(type===3?{options}:{min_values:1,max_values:1})}]);
+const opts=(arr,cost)=>arr.slice(0,25).map(x=>({label:x.name.slice(0,100),value:x.name,description:cost?cost(x)+" BP":undefined}));
+const uidOf=i=>i.member?.user?.id??i.user?.id;
+const nameOf=i=>String(i.member?.user?.global_name||i.member?.user?.username||"Hero").slice(0,40);
+const empty=(cls,name)=>({cls,name,gear:{},skills:[],enchants:[]});
+async function load(db,uid){const r=await db.prepare("SELECT build,version FROM arena_heroes WHERE uid=?").bind(uid).first();return r?{build:JSON.parse(r.build),version:r.version}:null;}
+async function save(db,uid,old,build){const r=await db.prepare("UPDATE arena_heroes SET build=?,version=version+1 WHERE uid=? AND version=?").bind(JSON.stringify(build),uid,old.version).run();if(!r.meta?.changes)throw Error("Build changed. Open My champion again.");}
+function panel(game,h){
+ const b=h.build,s=evaluate(game,b,eligibleSkills);
+ return payload("**Arena champion — "+b.name+" / "+b.cls+"**\n"+s.cost+"/"+BUDGET+" BP · "+(s.valid?"Ready":"Needs weapon or budget changes")+"\nHP "+s.hp+" · ATK "+s.attack+" · DEF "+s.defense+" · Crit "+Math.round(s.crit*100)+"% · Evade "+Math.round(s.evasion*100)+"%\n"+slots.map(x=>x+": "+(b.gear[x]||"—")).join("\n")+"\nSkills: "+(b.skills.join(", ")||"—")+"\nEnchantments: "+(b.enchants.join(", ")||"—")+"\nArena-specific stats; not official combat.",[row([btn("Equipment","ar:gear",1),btn("Add skill","ar:skill",1),btn("Add enchant","ar:enchant"),btn("Clear skills","ar:clear-skill"),btn("Clear enchants","ar:clear-enchant")]),row([btn("Change class","ar:class:0"),btn("Arena home","ar:home")])]);
+}
+function classMenu(page){return payload("Choose class. Changing class resets equipment and skills.",[menu("ar:class-pick","Choose class",opts(classChoices.slice(page*25,page*25+25))),row([btn(page?"Previous":"Next","ar:class:"+(page?0:1))])]);}
+function duelPanel(d,uid){
+ if(d.status==="pending")return payload("**Duel invitation**\n<@"+d.a+"> challenges <@"+d.b+">. Only the opponent may accept; either participant can cancel.",[row([btn("Accept","ar:accept:"+d.id,1),btn("Cancel","ar:cancel:"+d.id,4)])]);
+ const s=JSON.parse(d.state),players=s.players;
+ const text="**Arena duel** · Turn "+(s.round+1)+"\n"+players.map(p=>p.name+" ("+p.cls+") — "+p.hp+"/"+p.stats.hp+" HP").join("\n")+"\n"+s.log+"\n"+(s.winner?"Result: "+(s.winner==="draw"?"Draw":players.find(p=>p.uid===s.winner)?.name+" wins!"):"Next: "+players[s.turn].name);
+ return payload(text,s.winner?[]:[row([btn("Attack","ar:move:"+d.id+":"+d.version+":attack",1),btn("Guard","ar:move:"+d.id+":"+d.version+":guard"),btn("Power","ar:move:"+d.id+":"+d.version+":power",1),btn("Forfeit","ar:forfeit:"+d.id,4)]),row([btn("Refresh","ar:show:"+d.id)])]);
+}
+export function arenaModal(i){
+ const id=i.data?.custom_id||"";
+ if(i.type===3&&/^ar:search:(weapon|body|head|hands|feet|accessory|skill|enchant)$/.test(id)){
+ return Response.json({type:9,data:{custom_id:id,title:"Search arena equipment / skill",components:[{type:1,components:[{type:4,custom_id:"query",label:"Part of name",style:1,required:true,max_length:80}]}]}});
+ }return null;
+}
+export async function arenaAction(db,i,game){
+ await db.batch(schema.map(s=>db.prepare(s)));
+ const uid=uidOf(i);if(!uid)throw Error("Missing user.");
+ const id=i.data?.custom_id||"",parts=id.split(":"),action=id==="merchant:open:arena"?"home":parts[1],v=i.data?.values?.[0];
+ if(action==="home")return payload("**Guild Quartermaster Arena — Alpha**\nOne champion per player, 100 BP, real item and skill names, custom PvP rules. Challenge another player or open your active duels.",[row([btn("My champion","ar:hero",1),btn("Challenge player","ar:challenge",1),btn("My duels","ar:duels")])]);
+ if(action==="hero"){const h=await load(db,uid);return h?panel(game,h):classMenu(0);}
+ if(action==="class")return classMenu(parts[2]==="1"?1:0);
+ if(action==="class-pick"){
+  if(!classChoices.some(x=>x.name===v))throw Error("Invalid class.");
+  const old=await load(db,uid),b=empty(v,nameOf(i));
+  if(old)return payload("Change class to "+v+"? This resets your champion build, not active duels.",[row([btn("Confirm reset","ar:reset:"+classChoices.findIndex(x=>x.name===v)+":"+old.version,4),btn("Cancel","ar:hero")])]);
+  await db.prepare("INSERT OR IGNORE INTO arena_heroes(uid,build) VALUES(?,?)").bind(uid,JSON.stringify(b)).run();return panel(game,await load(db,uid));
+ }
+ if(action==="reset"){const cls=classChoices[Number(parts[2])]?.name,h=await load(db,uid);if(!cls||!h||h.version!==Number(parts[3]))throw Error("Build changed.");await save(db,uid,h,empty(cls,nameOf(i)));return panel(game,await load(db,uid));}
+ if(action==="challenge")return payload("Choose your opponent. Both players need a valid champion.",[menu("ar:challenge-pick","Choose player",[],5)]);
+ if(action==="challenge-pick"){
+  if(!/^\d{17,20}$/.test(v||"")||v===uid)throw Error("Choose another player.");
+  const a=await load(db,uid),b=await load(db,v);
+  if(!a||!b||!evaluate(game,a.build,eligibleSkills).valid||!evaluate(game,b.build,eligibleSkills).valid)throw Error("Both players need a valid champion.");
+  const key=crypto.randomUUID(),now=Date.now();
+  const r=await db.prepare("INSERT INTO arena_duels(id,a,b,status,state,updated) SELECT ?,?,?,'pending','{}',? WHERE NOT EXISTS(SELECT 1 FROM arena_duels WHERE status IN ('pending','active') AND ((a=? AND b=?) OR (a=? AND b=?)))").bind(key,uid,v,now,uid,v,v,uid).run();
+  if(!r.meta?.changes)throw Error("You already have an open duel together.");
+  return payload("Challenge created. Your opponent can accept in Arena → My duels. Share the arena channel with them.",[row([btn("My duels","ar:duels",1)])]);
+ }
+ if(action==="duels"){
+  const ds=(await db.prepare("SELECT id,a,b,status FROM arena_duels WHERE (a=? OR b=?) AND status IN ('pending','active','finished') ORDER BY updated DESC LIMIT 25").bind(uid,uid).all()).results||[];
+  if(!ds.length)return payload("No duels yet.",[row([btn("Challenge player","ar:challenge",1)])]);
+  return payload("**My duels**",[menu("ar:duel-pick","Choose duel",ds.map(d=>({label:d.status+" · "+d.id.slice(0,8),value:d.id,description:"Opponent ID "+(d.a===uid?d.b:d.a)})))]);
+ }
+ if(["duel-pick","show","accept","cancel","move","forfeit"].includes(action)){
+  const key=action==="duel-pick"?v:parts[2];
+  const d=await db.prepare("SELECT * FROM arena_duels WHERE id=? AND (a=? OR b=?)").bind(key,uid,uid).first();if(!d)throw Error("Duel not found.");
+  if(action==="duel-pick"||action==="show")return duelPanel(d,uid);
+  let status=d.status,state=JSON.parse(d.state);
+  if(action==="cancel"){if(status!=="pending")throw Error("Cannot cancel.");status="cancelled";}
+  else if(action==="accept"){
+   if(uid!==d.b||status!=="pending")throw Error("Only the challenged player may accept.");
+   const hs=await Promise.all([load(db,d.a),load(db,d.b)]);if(hs.some(x=>!x))throw Error("Champion missing.");
+   const players=hs.map((h,j)=>{const stats=evaluate(game,h.build,eligibleSkills);if(!stats.valid)throw Error("Invalid champion.");return {uid:j?d.b:d.a,name:h.build.name,cls:h.build.cls,stats,hp:stats.hp,cooldown:0,guard:false};});
+   state={players,turn:crypto.getRandomValues(new Uint8Array(1))[0]%2,round:0,log:"Duel started!",winner:null};status="active";
+  }else if(action==="forfeit"){
+   if(status!=="active")throw Error("Duel not active.");state.winner=uid===d.a?d.b:d.a;state.log="A player forfeited.";status="finished";
+  }else{
+   if(status!=="active"||Number(parts[3])!==d.version)throw Error("Stale turn. Refresh the duel.");
+   state=move(state,uid===d.a?0:1,parts[4]);if(state.winner)status="finished";
+  }
+  const r=await db.prepare("UPDATE arena_duels SET status=?,state=?,version=version+1,updated=? WHERE id=? AND version=?").bind(status,JSON.stringify(state),Date.now(),key,d.version).run();
+  if(!r.meta?.changes)throw Error("Duel changed. Refresh.");
+  return status==="cancelled"?payload("Duel cancelled."):duelPanel({...d,status,state:JSON.stringify(state),version:d.version+1},uid);
+ }
+ const h=await load(db,uid);if(!h)throw Error("Create your champion first.");
+ if(action==="gear")return payload("Select equipment slot.",[menu("ar:slot","Equipment slot",slots.map(s=>({label:s,value:s})))]);
+ if(action==="slot")return payload("Choose how to change "+v+".",[row([btn("Search item","ar:search:"+v,1),btn("Unequip","ar:unequip:"+v,4)])]);
+ if(action==="skill"||action==="enchant")return payload("Search by name.",[row([btn("Search","ar:search:"+action,1)])]);
+ if(action==="search"&&i.type===5){
+  const kind=parts[2],q=String(i.data.components?.[0]?.components?.[0]?.value||"").toLowerCase().trim();
+  const source=kind==="skill"?eligibleSkills(game,h.build.cls):kind==="enchant"?game.skills.filter(x=>x.type==="Enchantment"):slotItems(game,kind);
+  const hits=[...new Map(source.filter(x=>x.name.toLowerCase().includes(q)&&x.name.length<=100).map(x=>[x.name,x])).values()].sort((a,b)=>a.name.localeCompare(b.name)).slice(0,25);
+  if(!hits.length)return payload("No matches.",[row([btn("Try again","ar:search:"+kind,1)])]);
+  return payload("Select a match.",[menu("ar:equip:"+kind+":"+h.version,"Choose",opts(hits,kind==="skill"?skillCost:kind==="enchant"?()=>enchantCost:itemCost))]);
+ }
+ const b=structuredClone(h.build);
+ if(action==="equip"){
+  if(Number(parts[3])!==h.version)throw Error("Build changed; search again.");
+  const kind=parts[2];
+  if(kind==="skill"){if(b.skills.length>=4||b.skills.includes(v))throw Error("Four unique skills maximum.");b.skills.push(v);}
+  else if(kind==="enchant"){if(b.enchants.length>=2||b.enchants.includes(v))throw Error("Two unique enchantments maximum.");b.enchants.push(v);}
+  else if(slots.includes(kind))b.gear[kind]=v;else throw Error("Unknown slot.");
+ }else if(action==="unequip"&&slots.includes(parts[2]))delete b.gear[parts[2]];
+ else if(action==="clear-skill")b.skills=[];
+ else if(action==="clear-enchant")b.enchants=[];
+ else throw Error("Unknown arena action.");
+ if(evaluate(game,b,eligibleSkills).cost>BUDGET)throw Error("Over 100 BP. Remove or replace equipment or skills first.");
+ await save(db,uid,h,b);return panel(game,await load(db,uid));
+}
