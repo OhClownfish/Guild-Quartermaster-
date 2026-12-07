@@ -1,6 +1,6 @@
 import game from "./game-data.json";
 import {analyzeHero,classChoices,eligibleSkills} from "./hero-advisor.js";
-import {marketCommunity} from "./market-community.js";
+import {marketCommunity,notificationBatch,acknowledgeAlert} from "./market-community.js";
 const norm=s=>String(s??"").trim().toLowerCase();
 const findItem=s=>game.items.find(x=>norm(x.name)===norm(s));
 const suggest=(arr,q)=>{
@@ -71,7 +71,12 @@ function marketFlow(i){
  if(id.startsWith("market:currency:")){
   const [, ,ix,q]=id.split(":"),item=game.items[Number(ix)];
   if(!item||!qualityOptions.some(x=>x.value===q)||!currencyOptions.some(x=>x.value===value))return reply("Invalid selection.");
-  return privateMenu("**"+item.name+" — "+q+" — "+value+"**",[{type:1,components:[{type:2,style:1,label:"View price advice",custom_id:"market:history:"+ix+":"+q+":"+value},{type:2,style:2,label:"Report asking price",custom_id:"market:report:"+ix+":"+q+":"+value},{type:2,style:2,label:"Watch item",custom_id:"market:watch-add:"+ix+":"+q+":"+value},{type:2,style:2,label:"Unwatch",custom_id:"market:watch-remove:"+ix+":"+q+":"+value}]}]);
+  return privateMenu("**"+item.name+" — "+q+" — "+value+"**",[{type:1,components:[{type:2,style:1,label:"View price advice",custom_id:"market:history:"+ix+":"+q+":"+value},{type:2,style:2,label:"Report asking price",custom_id:"market:report:"+ix+":"+q+":"+value},{type:2,style:2,label:"Watch item",custom_id:"market:watch-add:"+ix+":"+q+":"+value},{type:2,style:2,label:"Unwatch",custom_id:"market:watch-remove:"+ix+":"+q+":"+value},{type:2,style:1,label:"Set price alert",custom_id:"market:alert:"+ix+":"+q+":"+value}]}]);
+ }
+ if(id.startsWith("market:alert:")){
+ const [, ,ix,q,c]=id.split(":");
+ if(!game.items[Number(ix)]||!qualityOptions.some(x=>x.value===q)||!currencyOptions.some(x=>x.value===c))return reply("Invalid selection.");
+ return Response.json({type:9,data:{custom_id:"market:alert-submit:"+ix+":"+q+":"+c,title:"Set one-time DM price alert",components:[{type:1,components:[{type:4,custom_id:"direction",label:"Direction: below or above",style:1,required:true,max_length:5}]},{type:1,components:[{type:4,custom_id:"target",label:"Target price per item",style:1,required:true,max_length:16}]}]}});
  }
  if(id.startsWith("market:report:")){
   const [, ,ix,q,c]=id.split(":");
@@ -197,7 +202,19 @@ function craftingTypes(tier,page){
 }
 const hex=s=>Uint8Array.from(s.match(/../g)||[],x=>parseInt(x,16));
 export default {async fetch(req,env,ctx){
- if(req.method==="GET")return Response.json({service:"Guild Quartermaster",ready:!!env.DISCORD_PUBLIC_KEY,items:game.items.length,skills:game.skills.length,version:"market-intelligence-7",marketDatabase:!!env.MARKET_DB});
+ if(new URL(req.url).pathname==="/market-notifications"){
+ if(req.method!=="POST"||!env.MARKET_DB)return new Response("Not available",{status:404});
+ // Verify the supplied bot credential against Discord; never store or log it.
+ const auth=req.headers.get("Authorization")||"";
+ if(!auth.startsWith("Bot "))return new Response("Unauthorized",{status:401});
+ const check=await fetch("https://discord.com/api/v10/users/@me",{headers:{Authorization:auth}});
+ if(!check.ok||(await check.json()).id!=="1579181972268519637")return new Response("Unauthorized",{status:401});
+ const body=await req.json();
+ if(body.action==="ack"){await acknowledgeAlert(env.MARKET_DB,body.alert);return Response.json({ok:true});}
+ if(body.action==="scan")return Response.json(await notificationBatch(env.MARKET_DB));
+ return new Response("Invalid action",{status:400});
+ }
+ if(req.method==="GET")return Response.json({service:"Guild Quartermaster",ready:!!env.DISCORD_PUBLIC_KEY,items:game.items.length,skills:game.skills.length,version:"market-alerts-8",marketDatabase:!!env.MARKET_DB});
  if(req.method!=="POST")return new Response("Method not allowed",{status:405});
  const raw=await req.text(), sig=req.headers.get("X-Signature-Ed25519")||"", ts=req.headers.get("X-Signature-Timestamp")||"";
  console.log("Discord POST received",JSON.stringify({hasSignature:!!sig,hasTimestamp:!!ts,bodyLength:raw.length}));
@@ -230,7 +247,7 @@ export default {async fetch(req,env,ctx){
  if(i.type===3){
  const id=i.data?.custom_id??"";
  const flow=marketFlow(i);if(flow)return flow;
- if(["merchant:open:market-overview","merchant:open:my-reports","merchant:open:my-watchlist"].includes(id)){
+ if(["merchant:open:market-overview","merchant:open:my-reports","merchant:open:my-watchlist","merchant:open:my-alerts","merchant:open:clear-alerts"].includes(id)){
  i={...i,type:2,data:{name:id.slice(14),options:[]}};
  }else if(/^market:(history|watch-add|watch-remove):/.test(id)){
  const [, ,ix,quality,currency]=id.split(":");const item=game.items[Number(ix)];
@@ -244,7 +261,12 @@ export default {async fetch(req,env,ctx){
  if(i.type===5){
  const id=i.data?.custom_id??"";
  if(id==="merchant:submit:find-market")return marketSearch(i.data.components?.[0]?.components?.[0]?.value??"");
- if(id.startsWith("market:submit:")){
+ if(id.startsWith("market:alert-submit:")){
+ const [, ,ix,quality,currency]=id.split(":");const item=game.items[Number(ix)];
+ const fields=Object.fromEntries((i.data.components||[]).flatMap(r=>r.components||[]).map(x=>[x.custom_id,x.value]));
+ if(!item)return reply("Item not found.");
+ i={...i,type:2,data:{name:"alert-set",options:Object.entries({item:item.name,quality,currency,target:fields.target,direction:fields.direction}).map(([name,value])=>({name,value}))}};
+ }else if(id.startsWith("market:submit:")){
  const [, ,ix,quality,currency]=id.split(":");const item=game.items[Number(ix)];
  const price=Number(i.data.components?.[0]?.components?.[0]?.value);
  if(!item||!Number.isSafeInteger(price)||price<1)return reply("Invalid item or price.");
@@ -258,7 +280,7 @@ export default {async fetch(req,env,ctx){
  }
  if(i.type!==2)return reply("Use /market, /craft, /hero or /gems.");
  const o=Object.fromEntries((i.data.options||[]).map(x=>[x.name,x.value]));
- if(["price-report","price-history","market-overview","my-reports","watch-add","watch-remove","my-watchlist"].includes(i.data.name)){
+ if(["price-report","price-history","market-overview","my-reports","watch-add","watch-remove","my-watchlist","alert-set","my-alerts","clear-alerts"].includes(i.data.name)){
  if(!env.MARKET_DB)return reply("Community database is not connected yet.");
  // Acknowledge immediately; D1 latency cannot exceed Discord's initial response deadline.
  ctx.waitUntil((async()=>{
