@@ -34,3 +34,35 @@ for name,title,description,color,buttons in tools:
     else:
         api("POST",f"/channels/{cid}/messages",json=payload)
     print("Published:",name,flush=True)
+
+
+# Arena has its own category. Existing channels and permission overrides are preserved.
+channels=api("GET",f"/guilds/{GUILD}/channels")
+arena=next((c for c in channels if c["type"]==4 and c["name"]=="⚔️ GUILD ARENA"),None)
+if not arena:
+    arena=api("POST",f"/guilds/{GUILD}/channels",json={"name":"⚔️ GUILD ARENA","type":4})
+arena_tools=[
+("arena-guide","📖 Arena Guide","Build one champion with 100 BP. Select equipment, up to four class-compatible skills and two enchantments. A weapon is required. Arena stats are custom, not official Shop Titans combat. Accept a challenge before fighting. Attack, Guard and Power are turn-based; Power has a cooldown. No real gold or gems are involved.",[("Open Arena","merchant:open:arena",1)]),
+("champion-builder","🛡️ Champion Builder","Create or customize your permanent champion. Searches use real game item and skill names; stats and costs use Arena rules.",[("My champion","ar:hero",1)]),
+("duel-lobby","⚔️ Duel Lobby","Challenge a fellow player or accept a pending invitation. Both need a valid champion. Invitations are currently visible through My Duels.",[("Challenge player","ar:challenge",1),("My duels","ar:duels",2)]),
+("battle-arena","🔥 Battle Arena","Continue your duels here. Alpha battles are currently private; open My Duels and refresh between turns. Public battle displays are planned.",[("My duels","ar:duels",1)]),
+("leaderboard","🏆 Arena Leaderboard","Ranked seasons and ELO are planned; no rankings are calculated in this alpha.",[]),
+("arena-chat","💬 Arena Chat","Discuss builds, arrange matches and share feedback. Be respectful.",[]),
+("arena-updates","📢 Arena Updates","Arena Alpha 0.1: champion builder, 100 BP, persistent duels and turn-based combat. Public displays, rankings and balance improvements are planned.",[])
+]
+for name,title,description,buttons in arena_tools:
+    c=next((x for x in channels if x["type"]==0 and x["name"]==name and x.get("parent_id")==arena["id"]),None)
+    if not c:
+        config={"name":name,"type":0,"parent_id":arena["id"],"topic":description[:1024]}
+        if name!="arena-chat":
+            config["permission_overwrites"]=[{"id":GUILD,"type":0,"deny":str(2048),"allow":"0"},{"id":me,"type":1,"allow":str(1024|2048|16384|65536),"deny":"0"}]
+        c=api("POST",f"/guilds/{GUILD}/channels",json=config)
+    cid=c["id"]
+    payload={"embeds":[{"title":title,"description":description,"color":0xDC2626,"footer":{"text":"Guild Quartermaster • Arena Alpha"}}],"components":[{"type":1,"components":[{"type":2,"style":style,"label":label,"custom_id":action} for label,action,style in buttons]}] if buttons else [],"allowed_mentions":{"parse":[]}}
+    msgs=api("GET",f"/channels/{cid}/messages?limit=100")
+    existing=next((m for m in msgs if m["author"]["id"]==me and any(e.get("title")==title for e in m.get("embeds",[]))),None)
+    if existing:
+        api("PATCH",f"/channels/{cid}/messages/{existing['id']}",json=payload)
+    else:
+        api("POST",f"/channels/{cid}/messages",json=payload)
+    print("Arena ready:",name,flush=True)
