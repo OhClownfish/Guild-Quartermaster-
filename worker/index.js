@@ -71,7 +71,7 @@ function marketFlow(i){
  if(id.startsWith("market:currency:")){
   const [, ,ix,q]=id.split(":"),item=game.items[Number(ix)];
   if(!item||!qualityOptions.some(x=>x.value===q)||!currencyOptions.some(x=>x.value===value))return reply("Invalid selection.");
-  return privateMenu("**"+item.name+" — "+q+" — "+value+"**",[{type:1,components:[{type:2,style:1,label:"View price advice",custom_id:"market:history:"+ix+":"+q+":"+value},{type:2,style:2,label:"Report asking price",custom_id:"market:report:"+ix+":"+q+":"+value}]}]);
+  return privateMenu("**"+item.name+" — "+q+" — "+value+"**",[{type:1,components:[{type:2,style:1,label:"View price advice",custom_id:"market:history:"+ix+":"+q+":"+value},{type:2,style:2,label:"Report asking price",custom_id:"market:report:"+ix+":"+q+":"+value},{type:2,style:2,label:"Watch item",custom_id:"market:watch-add:"+ix+":"+q+":"+value},{type:2,style:2,label:"Unwatch",custom_id:"market:watch-remove:"+ix+":"+q+":"+value}]}]);
  }
  if(id.startsWith("market:report:")){
   const [, ,ix,q,c]=id.split(":");
@@ -197,7 +197,7 @@ function craftingTypes(tier,page){
 }
 const hex=s=>Uint8Array.from(s.match(/../g)||[],x=>parseInt(x,16));
 export default {async fetch(req,env,ctx){
- if(req.method==="GET")return Response.json({service:"Guild Quartermaster",ready:!!env.DISCORD_PUBLIC_KEY,items:game.items.length,skills:game.skills.length,version:"dashboard-builder-6",marketDatabase:!!env.MARKET_DB});
+ if(req.method==="GET")return Response.json({service:"Guild Quartermaster",ready:!!env.DISCORD_PUBLIC_KEY,items:game.items.length,skills:game.skills.length,version:"market-intelligence-7",marketDatabase:!!env.MARKET_DB});
  if(req.method!=="POST")return new Response("Method not allowed",{status:405});
  const raw=await req.text(), sig=req.headers.get("X-Signature-Ed25519")||"", ts=req.headers.get("X-Signature-Timestamp")||"";
  console.log("Discord POST received",JSON.stringify({hasSignature:!!sig,hasTimestamp:!!ts,bodyLength:raw.length}));
@@ -230,12 +230,12 @@ export default {async fetch(req,env,ctx){
  if(i.type===3){
  const id=i.data?.custom_id??"";
  const flow=marketFlow(i);if(flow)return flow;
- if(["merchant:open:market-overview","merchant:open:my-reports"].includes(id)){
+ if(["merchant:open:market-overview","merchant:open:my-reports","merchant:open:my-watchlist"].includes(id)){
  i={...i,type:2,data:{name:id.slice(14),options:[]}};
- }else if(id.startsWith("market:history:")){
+ }else if(/^market:(history|watch-add|watch-remove):/.test(id)){
  const [, ,ix,quality,currency]=id.split(":");const item=game.items[Number(ix)];
  if(!item)return reply("Item no longer available.");
- i={...i,type:2,data:{name:"price-history",options:[{name:"item",value:item.name},{name:"quality",value:quality},{name:"currency",value:currency}]}};
+ i={...i,type:2,data:{name:id.startsWith("market:history:")?"price-history":id.split(":")[1],options:[{name:"item",value:item.name},{name:"quality",value:quality},{name:"currency",value:currency}]}};
  }else{
  const name=id.startsWith("merchant:open:")?id.slice(14):"";
  return Object.hasOwn(forms,name)?modal(name):reply("Unknown dashboard action.");
@@ -258,7 +258,7 @@ export default {async fetch(req,env,ctx){
  }
  if(i.type!==2)return reply("Use /market, /craft, /hero or /gems.");
  const o=Object.fromEntries((i.data.options||[]).map(x=>[x.name,x.value]));
- if(["price-report","price-history","market-overview","my-reports"].includes(i.data.name)){
+ if(["price-report","price-history","market-overview","my-reports","watch-add","watch-remove","my-watchlist"].includes(i.data.name)){
  if(!env.MARKET_DB)return reply("Community database is not connected yet.");
  // Acknowledge immediately; D1 latency cannot exceed Discord's initial response deadline.
  ctx.waitUntil((async()=>{
