@@ -43,7 +43,7 @@ export function move(state,actor,action,rng=Math.random){
   b.hp=Math.max(0,b.hp-damage);b.guard=false;log=dodged?"misses!":"deals "+damage+" damage"+(critical?" (critical)!":"!");
  }
  a.cooldown=action==="power"?2:Math.max(0,a.cooldown-1);s.round++;
- s.log=a.name+" "+log;
+ s.log=a.name+" "+log;s.history=[...(s.history||[]),s.log].slice(-80);
  if(b.hp===0)s.winner=a.uid;else if(s.round>=80)s.winner="draw";else s.turn=1-actor;
  return s;
 }

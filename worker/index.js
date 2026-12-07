@@ -217,7 +217,7 @@ export default {async fetch(req,env,ctx){
  if(body.action==="scan")return Response.json(await notificationBatch(env.MARKET_DB));
  return new Response("Invalid action",{status:400});
  }
- if(req.method==="GET")return Response.json({service:"Guild Quartermaster",ready:!!env.DISCORD_PUBLIC_KEY,items:game.items.length,skills:game.skills.length,version:"arena-alpha-11",marketDatabase:!!env.MARKET_DB});
+ if(req.method==="GET")return Response.json({service:"Guild Quartermaster",ready:!!env.DISCORD_PUBLIC_KEY,items:game.items.length,skills:game.skills.length,version:"arena-public-12",marketDatabase:!!env.MARKET_DB});
  if(req.method!=="POST")return new Response("Method not allowed",{status:405});
  const raw=await req.text(), sig=req.headers.get("X-Signature-Ed25519")||"", ts=req.headers.get("X-Signature-Timestamp")||"";
  console.log("Discord POST received",JSON.stringify({hasSignature:!!sig,hasTimestamp:!!ts,bodyLength:raw.length}));
@@ -251,7 +251,7 @@ export default {async fetch(req,env,ctx){
  if(!env.MARKET_DB)return reply("Arena database is not connected.");
  ctx.waitUntil((async()=>{
  let payload;
- try{payload=await arenaAction(env.MARKET_DB,i,game);}
+ try{payload=await arenaAction(env.MARKET_DB,i,game,env);}
  catch(err){payload={content:String(err.message||"Arena error").slice(0,300),components:[],allowed_mentions:{parse:[]}};}
  const url="https://discord.com/api/v10/webhooks/"+i.application_id+"/"+i.token+"/messages/@original";
  for(let j=0;j<3;j++){const r=await fetch(url,{method:"PATCH",headers:{"Content-Type":"application/json"},body:JSON.stringify(payload)});if(r.ok)break;if(r.status!==404){console.error("Arena reply failed",r.status);break;}await new Promise(r=>setTimeout(r,300*(j+1)));}

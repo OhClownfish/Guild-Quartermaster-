@@ -1,6 +1,7 @@
 import {classChoices,eligibleSkills} from "./hero-advisor.js";
 import {BUDGET,slots,slotItems,itemCost,skillCost,enchantCost,evaluate,move} from "./arena-engine.js";
 const schema=[
+"CREATE TABLE IF NOT EXISTS arena_public (duel TEXT NOT NULL,kind TEXT NOT NULL,channel TEXT NOT NULL,message TEXT NOT NULL,version INTEGER NOT NULL,PRIMARY KEY(duel,kind))",
 "CREATE TABLE IF NOT EXISTS arena_heroes(uid TEXT PRIMARY KEY,build TEXT NOT NULL,version INTEGER NOT NULL DEFAULT 0)",
 "CREATE TABLE IF NOT EXISTS arena_duels(id TEXT PRIMARY KEY,a TEXT NOT NULL,b TEXT NOT NULL,status TEXT NOT NULL,state TEXT NOT NULL,version INTEGER NOT NULL DEFAULT 0,updated INTEGER NOT NULL)"
 ];
@@ -19,9 +20,11 @@ function panel(game,h){
 }
 function classMenu(page){return payload("Choose class. Changing class resets equipment and skills.",[menu("ar:class-pick","Choose class",opts(classChoices.slice(page*25,page*25+25))),row([btn(page?"Previous":"Next","ar:class:"+(page?0:1))])]);}
 function duelPanel(d,uid){
+ if(d.status==="cancelled")return payload("Duel cancelled.");
  if(d.status==="pending")return payload("**Duel invitation**\n<@"+d.a+"> challenges <@"+d.b+">. Only the opponent may accept; either participant can cancel.",[row([btn("Accept","ar:accept:"+d.id,1),btn("Cancel","ar:cancel:"+d.id,4)])]);
  const s=JSON.parse(d.state),players=s.players;
- const text="**Arena duel** · Turn "+(s.round+1)+"\n"+players.map(p=>p.name+" ("+p.cls+") — "+p.hp+"/"+p.stats.hp+" HP").join("\n")+"\n"+s.log+"\n"+(s.winner?"Result: "+(s.winner==="draw"?"Draw":players.find(p=>p.uid===s.winner)?.name+" wins!"):"Next: "+players[s.turn].name);
+ const bar=p=>"█".repeat(Math.ceil(10*p.hp/p.stats.hp))+"░".repeat(10-Math.ceil(10*p.hp/p.stats.hp));
+ const text="**Arena duel** · Turn "+(s.round+1)+"\n"+players.map(p=>p.name+" ("+p.cls+") — "+p.hp+"/"+p.stats.hp+" HP\n"+bar(p)+" · Power cooldown "+p.cooldown).join("\n")+"\n"+(s.history||[s.log]).slice(-5).join("\n")+"\n"+(s.winner?"Result: "+(s.winner==="draw"?"Draw":players.find(p=>p.uid===s.winner)?.name+" wins!"):"Next: "+players[s.turn].name);
  return payload(text,s.winner?[]:[row([btn("Attack","ar:move:"+d.id+":"+d.version+":attack",1),btn("Guard","ar:move:"+d.id+":"+d.version+":guard"),btn("Power","ar:move:"+d.id+":"+d.version+":power",1),btn("Forfeit","ar:forfeit:"+d.id,4)]),row([btn("Refresh","ar:show:"+d.id)])]);
 }
 export function arenaModal(i){
@@ -30,7 +33,7 @@ export function arenaModal(i){
  return Response.json({type:9,data:{custom_id:id,title:"Search arena equipment / skill",components:[{type:1,components:[{type:4,custom_id:"query",label:"Part of name",style:1,required:true,max_length:80}]}]}});
  }return null;
 }
-export async function arenaAction(db,i,game){
+export async function arenaAction(db,i,game,env){
  await db.batch(schema.map(s=>db.prepare(s)));
  const uid=uidOf(i);if(!uid)throw Error("Missing user.");
  const id=i.data?.custom_id||"",parts=id.split(":"),action=id==="merchant:open:arena"?"home":parts[1],v=i.data?.values?.[0];
@@ -52,7 +55,9 @@ export async function arenaAction(db,i,game){
   const key=crypto.randomUUID(),now=Date.now();
   const r=await db.prepare("INSERT INTO arena_duels(id,a,b,status,state,updated) SELECT ?,?,?,'pending','{}',? WHERE NOT EXISTS(SELECT 1 FROM arena_duels WHERE status IN ('pending','active') AND ((a=? AND b=?) OR (a=? AND b=?)))").bind(key,uid,v,now,uid,v,v,uid).run();
   if(!r.meta?.changes)throw Error("You already have an open duel together.");
-  return payload("Challenge created. Your opponent can accept in Arena → My duels. Share the arena channel with them.",[row([btn("My duels","ar:duels",1)])]);
+  const d=await db.prepare("SELECT * FROM arena_duels WHERE id=?").bind(key).first();
+  const published=await publishBattle(db,env,d,true);
+  return payload("Challenge created. "+(published?"Invitation posted in the duel lobby.":"Your opponent can accept in My Duels (public posting unavailable)."),[row([btn("My duels","ar:duels",1)])]);
  }
  if(action==="duels"){
   const ds=(await db.prepare("SELECT id,a,b,status FROM arena_duels WHERE (a=? OR b=?) AND status IN ('pending','active','finished') ORDER BY updated DESC LIMIT 25").bind(uid,uid).all()).results||[];
@@ -69,7 +74,7 @@ export async function arenaAction(db,i,game){
    if(uid!==d.b||status!=="pending")throw Error("Only the challenged player may accept.");
    const hs=await Promise.all([load(db,d.a),load(db,d.b)]);if(hs.some(x=>!x))throw Error("Champion missing.");
    const players=hs.map((h,j)=>{const stats=evaluate(game,h.build,eligibleSkills);if(!stats.valid)throw Error("Invalid champion.");return {uid:j?d.b:d.a,name:h.build.name,cls:h.build.cls,stats,hp:stats.hp,cooldown:0,guard:false};});
-   state={players,turn:crypto.getRandomValues(new Uint8Array(1))[0]%2,round:0,log:"Duel started!",winner:null};status="active";
+   state={players,turn:crypto.getRandomValues(new Uint8Array(1))[0]%2,round:0,log:"Duel started!",history:["Duel started!"],winner:null};status="active";
   }else if(action==="forfeit"){
    if(status!=="active")throw Error("Duel not active.");state.winner=uid===d.a?d.b:d.a;state.log="A player forfeited.";status="finished";
   }else{
@@ -78,7 +83,9 @@ export async function arenaAction(db,i,game){
   }
   const r=await db.prepare("UPDATE arena_duels SET status=?,state=?,version=version+1,updated=? WHERE id=? AND version=?").bind(status,JSON.stringify(state),Date.now(),key,d.version).run();
   if(!r.meta?.changes)throw Error("Duel changed. Refresh.");
-  return status==="cancelled"?payload("Duel cancelled."):duelPanel({...d,status,state:JSON.stringify(state),version:d.version+1},uid);
+  const updated={...d,status,state:JSON.stringify(state),version:d.version+1};
+  await publishBattle(db,env,updated,false);
+  return status==="cancelled"?payload("Duel cancelled."):duelPanel(updated,uid);
  }
  const h=await load(db,uid);if(!h)throw Error("Create your champion first.");
  if(action==="gear")return payload("Select equipment slot.",[menu("ar:slot","Equipment slot",slots.map(s=>({label:s,value:s})))]);
@@ -104,4 +111,46 @@ export async function arenaAction(db,i,game){
  else throw Error("Unknown arena action.");
  if(evaluate(game,b,eligibleSkills).cost>BUDGET)throw Error("Over 100 BP. Remove or replace equipment or skills first.");
  await save(db,uid,h,b);return panel(game,await load(db,uid));
+}
+
+async function publishBattle(db,env,d,invite){
+ if(!env?.DISCORD_TOKEN)return false;
+ try{
+ const api="https://discord.com/api/v10",headers={Authorization:"Bot "+env.DISCORD_TOKEN,"Content-Type":"application/json"};
+ const call=async(method,path,body)=>{
+  const r=await fetch(api+path,{method,headers,...(body?{body:JSON.stringify(body)}:{})});
+  if(!r.ok)throw Error("Discord public message status "+r.status);
+  return r.json();
+ };
+ const channels=await call("GET","/guilds/1579171895067152406/channels");
+ const cat=channels.find(c=>c.type===4&&c.name==="⚔️ GUILD ARENA");
+ if(!cat)return false;
+ const post=async(kind,body)=>{
+  const channel=channels.find(c=>c.parent_id===cat.id&&c.name===kind&&c.type===0);
+  if(!channel)return false;
+  const old=await db.prepare("SELECT * FROM arena_public WHERE duel=? AND kind=?").bind(d.id,kind).first();
+  if(old&&old.version>=d.version)return true;
+  if(old){await call("PATCH","/channels/"+old.channel+"/messages/"+old.message,body);
+   await db.prepare("UPDATE arena_public SET version=? WHERE duel=? AND kind=? AND version<?").bind(d.version,d.id,kind,d.version).run();
+  }else{
+   const msg=await call("POST","/channels/"+channel.id+"/messages",{...body,nonce:d.id.replace(/-/g,"").slice(0,20)+ (kind==="duel-lobby"?"i":"b"),enforce_nonce:true});
+   await db.prepare("INSERT OR IGNORE INTO arena_public VALUES(?,?,?,?,?)").bind(d.id,kind,channel.id,msg.id,d.version).run();
+  }return true;
+ };
+ if(invite)return await post("duel-lobby",{...duelPanel(d),allowed_mentions:{parse:[],users:[d.b]}});
+ const lobby=await db.prepare("SELECT * FROM arena_public WHERE duel=? AND kind='duel-lobby'").bind(d.id).first();
+ if(lobby)await post("duel-lobby",payload("Duel: <@"+d.a+"> vs <@"+d.b+"> — "+d.status+"."));
+ if(d.status==="cancelled")return true;
+ const state=JSON.parse(d.state),next=state.players[state.turn]?.uid;
+ const body=duelPanel(d);
+ // Mention only the participant whose turn it is; no mass mentions.
+ if(d.status==="active"&&next)body.content+="\nYour turn: <@"+next+">";
+ const ok=await post("battle-arena",body);
+ if(ok&&d.status==="active"&&next){
+  const channel=channels.find(c=>c.parent_id===cat.id&&c.name==="battle-arena");
+  const m=await db.prepare("SELECT message FROM arena_public WHERE duel=? AND kind='battle-arena'").bind(d.id).first();
+  await call("POST","/channels/"+channel.id+"/messages",{content:"<@"+next+"> your Arena turn is ready: https://discord.com/channels/1579171895067152406/"+channel.id+"/"+m.message,allowed_mentions:{parse:[],users:[next]},nonce:d.id.replace(/-/g,"").slice(0,16)+String(d.version),enforce_nonce:true});
+ }
+ return ok;
+ }catch(err){console.error("Arena public delivery",String(err.message));return false;}
 }
