@@ -42,10 +42,10 @@ arena=next((c for c in channels if c["type"]==4 and c["name"]=="⚔️ GUILD ARE
 if not arena:
     arena=api("POST",f"/guilds/{GUILD}/channels",json={"name":"⚔️ GUILD ARENA","type":4})
 arena_tools=[
-("arena-guide","📖 Arena Guide","Build one champion with 100 BP. Select equipment, up to four class-compatible skills and two enchantments. A weapon is required. Arena stats are custom, not official Shop Titans combat. Accept a challenge before fighting. Attack, Guard and Power are turn-based; Power has a cooldown. No real gold or gems are involved.",[("Open Arena","merchant:open:arena",1)]),
+("arena-guide","📖 Arena Guide","Build one champion with 100 BP. Select equipment, up to four class-compatible skills and two enchantments. A weapon is required. Arena stats are custom, not official Shop Titans combat. Accept a challenge before fighting. Attack, Guard, Power and archetype abilities use energy and cooldowns. Training has three rule-based difficulties. No real gold or gems are involved.",[("Open Arena","merchant:open:arena",1)]),
 ("champion-builder","🛡️ Champion Builder","Create or customize your permanent champion. Searches use real game item and skill names; stats and costs use Arena rules.",[("My champion","ar:hero",1)]),
-("duel-lobby","⚔️ Duel Lobby","Challenge a fellow player or accept a pending invitation. Both need a valid champion. Invitations are posted here when public delivery is configured; My Duels always works.",[("Challenge player","ar:challenge",1),("My duels","ar:duels",2)]),
-("battle-arena","🔥 Battle Arena","Continue your duels here. Follow public battles here. Only participants can play moves. My Duels remains a private fallback.",[("My duels","ar:duels",1)]),
+("duel-lobby","⚔️ Duel Lobby","Challenge a fellow player or accept a pending invitation. Both need a valid champion. Invitations are posted here when public delivery is configured; My Duels always works.",[("Challenge player","ar:challenge",1),("My duels","ar:duels",2),("Training","ar:training",1)]),
+("battle-arena","🔥 Battle Arena","Continue your duels here. Follow public battles here. Only participants can play moves. My Duels remains a private fallback.",[("My duels","ar:duels",1),("Training","ar:training",2)]),
 ("leaderboard","🏆 Arena Leaderboard","Ranked seasons and ELO are planned; no rankings are calculated in this alpha.",[]),
 ("arena-chat","💬 Arena Chat","Discuss builds, arrange matches and share feedback. Be respectful.",[]),
 ("arena-updates","📢 Arena Updates","Arena Alpha 0.1: champion builder, 100 BP, persistent duels and turn-based combat. Public battle displays and turn notifications are available when configured. Rating is deliberately disabled.",[])
